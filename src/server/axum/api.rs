@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use axum::{
 	extract::{multipart::MultipartError, DefaultBodyLimit, Multipart, Path, Query, State},
-	response::IntoResponse,
+	response::{IntoResponse, Response},
 	routing::get,
 	Json,
 };
@@ -12,15 +12,17 @@ use axum_extra::TypedHeader;
 use axum_range::{KnownSize, Ranged};
 use http::{header, HeaderMap};
 use regex::Regex;
+use tokio::io::AsyncSeekExt;
 use tower_http::{compression::CompressionLayer, CompressionLevel};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::{
-	app::{auth, config, ddns, index, peaks, playlist, scanner, thumbnail, App},
+	app::{aiff, auth, config, ddns, index, peaks, playlist, scanner, thumbnail, App},
 	server::{
 		dto, error::APIError, APIMajorVersion, API_ARRAY_SEPARATOR, API_MAJOR_VERSION,
 		API_MINOR_VERSION,
 	},
+	utils::{get_audio_format, AudioFormat},
 };
 
 use super::auth::{AdminRights, Auth};
@@ -1203,12 +1205,15 @@ async fn import_playlists(
 	get,
 	path = "/audio/{*path}",
 	tag = "Media",
-	description = "Serves a music file.\n\nThis endpoint supports HTTP range requests to facilitate streaming.",
+	description = "Serves a music file.\n\nThis endpoint supports HTTP range requests to facilitate streaming.\n\nAIFF files are losslessly converted to WAV while they are sent, because most browsers and Android devices can't play them. Set `original` to true to receive the exact content of the file instead.",
 	security(
 		("auth_token" = []),
 		("auth_query_param" = []),
 	),
-	params(("path", allow_reserved, example = "my_music/beethoven/moonlight_sonata.mp3")),
+	params(
+		("path", allow_reserved, example = "my_music/beethoven/moonlight_sonata.mp3"),
+		dto::AudioOptions
+	),
 	responses(
 		(status = 206, body = [u8]),
 		(status = 200, body = [u8]),
@@ -1218,20 +1223,34 @@ async fn get_audio(
 	_auth: Auth,
 	State(config_manager): State<config::Manager>,
 	Path(path): Path<PathBuf>,
+	Query(options): Query<dto::AudioOptions>,
 	range: Option<TypedHeader<Range>>,
-) -> Result<impl IntoResponse, APIError> {
+) -> Result<Response, APIError> {
 	let audio_path = config_manager.resolve_virtual_path(&path).await?;
 
-	let Ok(file) = tokio::fs::File::open(audio_path).await else {
+	let Ok(mut file) = tokio::fs::File::open(&audio_path).await else {
 		return Err(APIError::AudioFileIO);
 	};
+
+	let range = range.map(|TypedHeader(r)| r);
+
+	if options.original != Some(true) && get_audio_format(&audio_path) == Some(AudioFormat::AIFF) {
+		// When a file can't be converted, send it as it is.
+		if let Ok(Some(wav)) = aiff::WavReader::new(&mut file).await {
+			let size = wav.len();
+			let body = Ranged::new(range, KnownSize::sized(wav, size));
+			return Ok(([(header::CONTENT_TYPE, "audio/wav")], body).into_response());
+		}
+		if file.rewind().await.is_err() {
+			return Err(APIError::AudioFileIO);
+		}
+	}
 
 	let Ok(body) = KnownSize::file(file).await else {
 		return Err(APIError::AudioFileIO);
 	};
 
-	let range = range.map(|TypedHeader(r)| r);
-	Ok(Ranged::new(range, body))
+	Ok(Ranged::new(range, body).into_response())
 }
 
 #[utoipa::path(

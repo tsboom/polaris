@@ -7,6 +7,7 @@ use rand::RngCore;
 
 use crate::paths::Paths;
 
+pub mod aiff;
 pub mod auth;
 pub mod config;
 pub mod ddns;

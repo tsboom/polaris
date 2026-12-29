@@ -47,6 +47,12 @@ pub struct AuthQueryParameters {
 }
 
 #[derive(Serialize, Deserialize, IntoParams, ToSchema)]
+pub struct AudioOptions {
+	#[schema(examples(true, false))]
+	pub original: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize, IntoParams, ToSchema)]
 pub struct ThumbnailOptions {
 	pub size: Option<ThumbnailSize>,
 	#[schema(examples(true, false))]
