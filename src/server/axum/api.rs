@@ -62,7 +62,10 @@ pub fn router() -> OpenApiRouter<App> {
 		.routes(routes!(get_search))
 		// Playlist management
 		.routes(routes!(get_playlists))
+		.routes(routes!(get_public_playlists))
+		.routes(routes!(get_public_playlist))
 		.routes(routes!(put_playlist, get_playlist, delete_playlist))
+		.routes(routes!(put_playlist_visibility))
 		.routes(routes!(export_playlists))
 		.routes(routes!(import_playlists))
 		// Media
@@ -954,9 +957,94 @@ async fn put_playlist(
 	playlist: Json<dto::SavePlaylistInput>,
 ) -> Result<(), APIError> {
 	playlist_manager
-		.save_playlist(&name, auth.get_username(), playlist.tracks.clone())
+		.save_playlist(
+			&name,
+			auth.get_username(),
+			playlist.tracks.clone(),
+			playlist.is_public,
+		)
 		.await?;
 	Ok(())
+}
+
+#[utoipa::path(
+	put,
+	path = "/playlist/{name}/visibility",
+	tag = "Playlists",
+	description = "Chooses whether a playlist owned by the current user can be seen by other users.",
+	security(
+		("auth_token" = []),
+		("auth_query_param" = []),
+	),
+	params(("name", example = "Chill Jazz")),
+	request_body = dto::PlaylistVisibility,
+)]
+async fn put_playlist_visibility(
+	auth: Auth,
+	State(playlist_manager): State<playlist::Manager>,
+	Path(name): Path<String>,
+	visibility: Json<dto::PlaylistVisibility>,
+) -> Result<(), APIError> {
+	playlist_manager
+		.set_playlist_visibility(&name, auth.get_username(), visibility.is_public)
+		.await?;
+	Ok(())
+}
+
+#[utoipa::path(
+	get,
+	path = "/playlists/public",
+	tag = "Playlists",
+	description = "Lists public playlists from all users, including the current user.",
+	security(
+		("auth_token" = []),
+		("auth_query_param" = []),
+	),
+	responses(
+		(status = 200, body = Vec<dto::PlaylistHeader>),
+	)
+)]
+async fn get_public_playlists(
+	_auth: Auth,
+	State(playlist_manager): State<playlist::Manager>,
+) -> Result<Json<Vec<dto::PlaylistHeader>>, APIError> {
+	let playlists = playlist_manager.list_public_playlists().await?;
+	let playlists = playlists.into_iter().map(|p| p.into()).collect();
+
+	Ok(Json(playlists))
+}
+
+#[utoipa::path(
+	get,
+	path = "/playlists/public/{owner}/{name}",
+	tag = "Playlists",
+	description = "Retrieves a public playlist from any user.",
+	security(
+		("auth_token" = []),
+		("auth_query_param" = []),
+	),
+	params(
+		("Accept-Version" = Option<i32>, Header, minimum = 7, maximum = 8),
+		("owner", example = "alice"),
+		("name", example = "Chill Jazz"),
+	),
+	responses(
+		(status = 200, body = dto::Playlist),
+	)
+)]
+async fn get_public_playlist(
+	_auth: Auth,
+	_api_version: APIMajorVersion,
+	State(index_manager): State<index::Manager>,
+	State(playlist_manager): State<playlist::Manager>,
+	Path((owner, name)): Path<(String, String)>,
+) -> Result<Json<dto::Playlist>, APIError> {
+	let playlist = playlist_manager.read_public_playlist(&name, &owner).await?;
+	let songs = make_song_list(playlist.songs, &index_manager).await;
+	Ok(Json(dto::Playlist {
+		header: playlist.header.into(),
+		songs,
+	}))
 }
 
 #[utoipa::path(

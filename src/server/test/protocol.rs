@@ -326,6 +326,37 @@ pub fn delete_playlist(name: &str) -> Request<()> {
 		.unwrap()
 }
 
+pub fn public_playlists() -> Request<()> {
+	Request::builder()
+		.method(Method::GET)
+		.uri("/api/playlists/public")
+		.body(())
+		.unwrap()
+}
+
+pub fn read_public_playlist<VERSION: ProtocolVersion>(owner: &str, name: &str) -> Request<()> {
+	let endpoint = format!(
+		"/api/playlists/public/{}/{}",
+		url_encode(owner),
+		url_encode(name)
+	);
+	Request::builder()
+		.header("Accept-Version", VERSION::header_value())
+		.method(Method::GET)
+		.uri(&endpoint)
+		.body(())
+		.unwrap()
+}
+
+pub fn set_playlist_visibility(name: &str, is_public: bool) -> Request<dto::PlaylistVisibility> {
+	let endpoint = format!("/api/playlist/{}/visibility", url_encode(name));
+	Request::builder()
+		.method(Method::PUT)
+		.uri(&endpoint)
+		.body(dto::PlaylistVisibility { is_public })
+		.unwrap()
+}
+
 pub fn export_playlists() -> Request<()> {
 	Request::builder()
 		.method(Method::GET)

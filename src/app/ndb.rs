@@ -11,6 +11,7 @@ use crate::app::{playlist, Error};
 static MODELS: LazyLock<Models> = LazyLock::new(|| {
 	let mut models = Models::new();
 	models.define::<playlist::v1::PlaylistModel>().unwrap();
+	models.define::<playlist::v2::PlaylistModel>().unwrap();
 	models
 });
 
@@ -26,9 +27,16 @@ impl Manager {
 		let database = native_db::Builder::new()
 			.create(&MODELS, path)
 			.map_err(|e| Error::NativeDatabaseCreation(Box::new(e)))?;
+		migrate(&database).map_err(|e| Error::NativeDatabase(Box::new(e)))?;
 		let database = Arc::new(database);
 		Ok(Self { database })
 	}
+}
+
+fn migrate(database: &Database) -> Result<(), native_db::db_type::Error> {
+	let transaction = database.rw_transaction()?;
+	transaction.migrate::<playlist::PlaylistModel>()?;
+	transaction.commit()
 }
 
 impl Deref for Manager {

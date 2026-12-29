@@ -101,6 +101,17 @@ pub struct PlaylistHeader {
 	#[schema(examples(2309))]
 	/// Playlist duration in seconds
 	pub duration: u64,
+	#[schema(examples(12))]
+	pub num_songs: usize,
+	/// Name of the user who created the playlist
+	#[schema(examples("alice"))]
+	pub owner: String,
+	/// Whether other users can see this playlist
+	pub is_public: bool,
+	/// Creation date, in seconds since UNIX epoch. Absent for playlists created before Polaris recorded this information.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[schema(examples(1767225600))]
+	pub created_at: Option<u64>,
 }
 
 impl From<playlist::PlaylistHeader> for PlaylistHeader {
@@ -109,6 +120,10 @@ impl From<playlist::PlaylistHeader> for PlaylistHeader {
 			name: header.name.to_string(),
 			num_songs_by_genre: header.num_songs_by_genre,
 			duration: header.duration.as_secs(),
+			num_songs: header.num_songs,
+			owner: header.owner,
+			is_public: header.is_public,
+			created_at: header.created_at.map(|d| d.as_secs()),
 		}
 	}
 }
@@ -124,6 +139,15 @@ pub struct Playlist {
 pub struct SavePlaylistInput {
 	#[schema(value_type = Vec<String>, examples(json!(["my_music/destiny.mp3", "my_music/dancing_all_night.mp3"])))]
 	pub tracks: Vec<PathBuf>,
+	/// Whether other users can see this playlist. When absent, existing playlists are unaffected and new playlists are private.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub is_public: Option<bool>,
+}
+
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct PlaylistVisibility {
+	/// Whether other users can see this playlist
+	pub is_public: bool,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
