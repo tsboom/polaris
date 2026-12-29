@@ -7,8 +7,9 @@
 - Authentication tokens are now invalidated when a user changes their password.
 - Playlists can now be made public, which lets other users see and play them. Playlists are private by default.
 - Playlists now keep track of their creation date.
+- Playlists can now have a description.
 - ⚠️ The playlists database is upgraded automatically when Polaris starts. Previous versions of Polaris cannot read playlists from an upgraded database.
-- API version is now 8.2.
+- API version is now 8.3.
 - Fixed a security issue where authenticated users could read files from the server filesystem other than the music collection.
 
 ### General

@@ -106,6 +106,10 @@ pub struct PlaylistHeader {
 	/// Name of the user who created the playlist
 	#[schema(examples("alice"))]
 	pub owner: String,
+	/// Free-form text written by the owner. Empty when there is none.
+	#[serde(default)]
+	#[schema(examples("Songs for a rainy day"))]
+	pub description: String,
 	/// Whether other users can see this playlist
 	pub is_public: bool,
 	/// Creation date, in seconds since UNIX epoch. Absent for playlists created before Polaris recorded this information.
@@ -122,6 +126,7 @@ impl From<playlist::PlaylistHeader> for PlaylistHeader {
 			duration: header.duration.as_secs(),
 			num_songs: header.num_songs,
 			owner: header.owner,
+			description: header.description,
 			is_public: header.is_public,
 			created_at: header.created_at.map(|d| d.as_secs()),
 		}
@@ -142,6 +147,17 @@ pub struct SavePlaylistInput {
 	/// Whether other users can see this playlist. When absent, existing playlists are unaffected and new playlists are private.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub is_public: Option<bool>,
+	/// When absent, existing playlists keep their description.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[schema(examples("Songs for a rainy day"))]
+	pub description: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct PlaylistDescription {
+	/// Free-form text. Leave empty to remove the description.
+	#[schema(examples("Songs for a rainy day"))]
+	pub description: String,
 }
 
 #[derive(Clone, Serialize, Deserialize, ToSchema)]

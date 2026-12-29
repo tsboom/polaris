@@ -36,6 +36,7 @@ async fn save_playlist_requires_auth() {
 	let my_playlist = dto::SavePlaylistInput {
 		tracks: Vec::new(),
 		is_public: None,
+		description: None,
 	};
 	let request = protocol::save_playlist(TEST_PLAYLIST_NAME, my_playlist);
 	let response = service.fetch(&request).await;
@@ -51,6 +52,7 @@ async fn save_playlist_golden_path() {
 	let my_playlist = dto::SavePlaylistInput {
 		tracks: Vec::new(),
 		is_public: None,
+		description: None,
 	};
 	let request = protocol::save_playlist(TEST_PLAYLIST_NAME, my_playlist);
 	let response = service.fetch(&request).await;
@@ -69,6 +71,7 @@ async fn save_playlist_large() {
 	let my_playlist = dto::SavePlaylistInput {
 		tracks,
 		is_public: None,
+		description: None,
 	};
 	let request = protocol::save_playlist(TEST_PLAYLIST_NAME, my_playlist);
 	let response = service.fetch(&request).await;
@@ -99,6 +102,7 @@ async fn get_playlist_golden_path() {
 				[TEST_MOUNT_NAME, "Khemmis", "Hunted", "05 - Hunted.mp3"].iter().collect(),
 			],
 			is_public: None,
+			description: None,
 		};
 		let request = protocol::save_playlist(TEST_PLAYLIST_NAME, my_playlist);
 		let response = service.fetch(&request).await;
@@ -140,6 +144,7 @@ async fn delete_playlist_golden_path() {
 		let my_playlist = dto::SavePlaylistInput {
 			tracks: Vec::new(),
 			is_public: None,
+			description: None,
 		};
 		let request = protocol::save_playlist(TEST_PLAYLIST_NAME, my_playlist);
 		let response = service.fetch(&request).await;
@@ -167,6 +172,7 @@ async fn export_playlists_golden_path() {
 				[TEST_MOUNT_NAME, "Khemmis", "Hunted", "05 - Hunted.mp3"].iter().collect(),
 			],
 			is_public: None,
+			description: None,
 		};
 		let request = protocol::save_playlist(TEST_PLAYLIST_NAME, my_playlist);
 		let response = service.fetch(&request).await;
@@ -264,6 +270,7 @@ async fn can_share_playlist_with_other_users() {
 	let playlist = dto::SavePlaylistInput {
 		tracks: Vec::new(),
 		is_public: None,
+		description: None,
 	};
 	let request = protocol::save_playlist(TEST_PLAYLIST_NAME, playlist);
 	assert_eq!(service.fetch(&request).await.status(), StatusCode::OK);
@@ -299,4 +306,37 @@ async fn can_share_playlist_with_other_users() {
 	assert_eq!(response.status(), StatusCode::OK);
 	let delete = protocol::delete_playlist(TEST_PLAYLIST_NAME);
 	assert_eq!(service.fetch(&delete).await.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn can_edit_playlist_description() {
+	let mut service = ServiceType::new(&test_name!()).await;
+	service.complete_initial_setup().await;
+
+	let edit = protocol::set_playlist_description(TEST_PLAYLIST_NAME, "Rainy days");
+	assert_eq!(
+		service.fetch(&edit).await.status(),
+		StatusCode::UNAUTHORIZED
+	);
+
+	service.login().await;
+	let playlist = dto::SavePlaylistInput {
+		tracks: Vec::new(),
+		is_public: Some(true),
+		description: Some("Sunny days".to_owned()),
+	};
+	let save = protocol::save_playlist(TEST_PLAYLIST_NAME, playlist);
+	assert_eq!(service.fetch(&save).await.status(), StatusCode::OK);
+
+	// Other users can read the description, but not edit it
+	service.login_admin().await;
+	let read = protocol::read_public_playlist::<V8>(TEST_USERNAME, TEST_PLAYLIST_NAME);
+	let response = service.fetch_json::<_, dto::Playlist>(&read).await;
+	assert_eq!(response.body().header.description, "Sunny days");
+	assert_eq!(service.fetch(&edit).await.status(), StatusCode::NOT_FOUND);
+
+	service.login().await;
+	assert_eq!(service.fetch(&edit).await.status(), StatusCode::OK);
+	let response = service.fetch_json::<_, dto::Playlist>(&read).await;
+	assert_eq!(response.body().header.description, "Rainy days");
 }

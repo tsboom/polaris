@@ -66,6 +66,7 @@ pub fn router() -> OpenApiRouter<App> {
 		.routes(routes!(get_public_playlist))
 		.routes(routes!(put_playlist, get_playlist, delete_playlist))
 		.routes(routes!(put_playlist_visibility))
+		.routes(routes!(put_playlist_description))
 		.routes(routes!(export_playlists))
 		.routes(routes!(import_playlists))
 		// Media
@@ -962,6 +963,7 @@ async fn put_playlist(
 			auth.get_username(),
 			playlist.tracks.clone(),
 			playlist.is_public,
+			playlist.description.clone(),
 		)
 		.await?;
 	Ok(())
@@ -987,6 +989,30 @@ async fn put_playlist_visibility(
 ) -> Result<(), APIError> {
 	playlist_manager
 		.set_playlist_visibility(&name, auth.get_username(), visibility.is_public)
+		.await?;
+	Ok(())
+}
+
+#[utoipa::path(
+	put,
+	path = "/playlist/{name}/description",
+	tag = "Playlists",
+	description = "Edits the description of a playlist owned by the current user.",
+	security(
+		("auth_token" = []),
+		("auth_query_param" = []),
+	),
+	params(("name", example = "Chill Jazz")),
+	request_body = dto::PlaylistDescription,
+)]
+async fn put_playlist_description(
+	auth: Auth,
+	State(playlist_manager): State<playlist::Manager>,
+	Path(name): Path<String>,
+	Json(input): Json<dto::PlaylistDescription>,
+) -> Result<(), APIError> {
+	playlist_manager
+		.set_playlist_description(&name, auth.get_username(), input.description)
 		.await?;
 	Ok(())
 }

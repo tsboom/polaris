@@ -12,6 +12,7 @@ static MODELS: LazyLock<Models> = LazyLock::new(|| {
 	let mut models = Models::new();
 	models.define::<playlist::v1::PlaylistModel>().unwrap();
 	models.define::<playlist::v2::PlaylistModel>().unwrap();
+	models.define::<playlist::v3::PlaylistModel>().unwrap();
 	models
 });
 

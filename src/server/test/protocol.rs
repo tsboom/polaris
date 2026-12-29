@@ -357,6 +357,20 @@ pub fn set_playlist_visibility(name: &str, is_public: bool) -> Request<dto::Play
 		.unwrap()
 }
 
+pub fn set_playlist_description(
+	name: &str,
+	description: &str,
+) -> Request<dto::PlaylistDescription> {
+	let endpoint = format!("/api/playlist/{}/description", url_encode(name));
+	Request::builder()
+		.method(Method::PUT)
+		.uri(&endpoint)
+		.body(dto::PlaylistDescription {
+			description: description.to_owned(),
+		})
+		.unwrap()
+}
+
 pub fn export_playlists() -> Request<()> {
 	Request::builder()
 		.method(Method::GET)

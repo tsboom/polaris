@@ -29,6 +29,7 @@ pub struct Manager {
 pub struct PlaylistHeader {
 	pub name: String,
 	pub owner: String,
+	pub description: String,
 	pub is_public: bool,
 	pub created_at: Option<Duration>, // Since UNIX epoch. Unknown for playlists created before this was recorded.
 	pub num_songs: usize,
@@ -48,8 +49,8 @@ struct M3UPlaylist {
 	songs: Vec<PathBuf>,
 }
 
-pub type PlaylistModel = v2::PlaylistModel;
-type PlaylistModelKey = v2::PlaylistModelKey;
+pub type PlaylistModel = v3::PlaylistModel;
+type PlaylistModelKey = v3::PlaylistModelKey;
 
 pub mod v1 {
 
@@ -125,11 +126,67 @@ pub mod v2 {
 	}
 }
 
+pub mod v3 {
+
+	use super::*;
+
+	#[derive(Debug, Default, Serialize, Deserialize)]
+	#[native_model(id = 1, version = 3, from = v2::PlaylistModel)]
+	#[native_db(primary_key(custom_id -> (&str, &str)))]
+	pub struct PlaylistModel {
+		#[secondary_key]
+		pub owner: String,
+		pub name: String,
+		pub description: String,
+		pub is_public: bool,
+		pub created_at: Option<Duration>,
+		pub duration: Duration,
+		pub num_songs_by_genre: BTreeMap<String, u32>,
+		pub virtual_paths: Vec<PathBuf>,
+	}
+
+	impl PlaylistModel {
+		fn custom_id(&self) -> (&str, &str) {
+			(&self.owner, &self.name)
+		}
+	}
+
+	impl From<v2::PlaylistModel> for PlaylistModel {
+		fn from(p: v2::PlaylistModel) -> Self {
+			Self {
+				owner: p.owner,
+				name: p.name,
+				description: String::new(),
+				is_public: p.is_public,
+				created_at: p.created_at,
+				duration: p.duration,
+				num_songs_by_genre: p.num_songs_by_genre,
+				virtual_paths: p.virtual_paths,
+			}
+		}
+	}
+
+	impl From<PlaylistModel> for v2::PlaylistModel {
+		fn from(p: PlaylistModel) -> Self {
+			Self {
+				owner: p.owner,
+				name: p.name,
+				is_public: p.is_public,
+				created_at: p.created_at,
+				duration: p.duration,
+				num_songs_by_genre: p.num_songs_by_genre,
+				virtual_paths: p.virtual_paths,
+			}
+		}
+	}
+}
+
 impl From<PlaylistModel> for PlaylistHeader {
 	fn from(p: PlaylistModel) -> Self {
 		Self {
 			name: p.name,
 			owner: p.owner,
+			description: p.description,
 			is_public: p.is_public,
 			created_at: p.created_at,
 			num_songs: p.virtual_paths.len(),
@@ -214,12 +271,14 @@ impl Manager {
 	}
 
 	/// When `is_public` is not specified, existing playlists keep their visibility and new ones are private.
+	/// When `description` is not specified, existing playlists keep their description and new ones have none.
 	pub async fn save_playlist(
 		&self,
 		name: &str,
 		owner: &str,
 		virtual_paths: Vec<PathBuf>,
 		is_public: Option<bool>,
+		description: Option<String>,
 	) -> Result<(), Error> {
 		let songs = self
 			.index_manager
@@ -253,14 +312,19 @@ impl Manager {
 				let existing = transaction
 					.get()
 					.primary::<PlaylistModel>((owner.as_str(), name.as_str()))?;
-				let (was_public, created_at) = match existing {
-					Some(p) => (p.is_public, p.created_at),
-					None => (false, SystemTime::now().duration_since(UNIX_EPOCH).ok()),
+				let (was_public, old_description, created_at) = match existing {
+					Some(p) => (p.is_public, p.description, p.created_at),
+					None => (
+						false,
+						String::new(),
+						SystemTime::now().duration_since(UNIX_EPOCH).ok(),
+					),
 				};
 
 				transaction.upsert::<PlaylistModel>(PlaylistModel {
 					owner: owner.to_owned(),
 					name: name.to_owned(),
+					description: description.unwrap_or(old_description),
 					is_public: is_public.unwrap_or(was_public),
 					created_at,
 					duration: Duration::from_secs(duration),
@@ -283,6 +347,24 @@ impl Manager {
 		owner: &str,
 		is_public: bool,
 	) -> Result<(), Error> {
+		self.update_playlist(name, owner, move |p| p.is_public = is_public)
+			.await
+	}
+
+	pub async fn set_playlist_description(
+		&self,
+		name: &str,
+		owner: &str,
+		description: String,
+	) -> Result<(), Error> {
+		self.update_playlist(name, owner, move |p| p.description = description)
+			.await
+	}
+
+	async fn update_playlist<F>(&self, name: &str, owner: &str, update: F) -> Result<(), Error>
+	where
+		F: FnOnce(&mut PlaylistModel) + Send + 'static,
+	{
 		spawn_blocking({
 			let manager = self.clone();
 			let owner = owner.to_owned();
@@ -295,7 +377,7 @@ impl Manager {
 					.primary::<PlaylistModel>((owner.as_str(), name.as_str()))
 					.map_err(db_error)?
 					.ok_or(Error::PlaylistNotFound)?;
-				playlist.is_public = is_public;
+				update(&mut playlist);
 				transaction
 					.upsert::<PlaylistModel>(playlist)
 					.map_err(db_error)?;
@@ -437,7 +519,7 @@ impl Manager {
 				.await
 				.into_iter()
 				.collect::<Result<Vec<_>, _>>()?;
-			self.save_playlist(&title, owner, virtual_paths, None)
+			self.save_playlist(&title, owner, virtual_paths, None, None)
 				.await?;
 		}
 
@@ -508,7 +590,7 @@ mod test {
 
 	use std::time::Duration;
 
-	use crate::app::playlist::{v1, PlaylistModel};
+	use crate::app::playlist::{v1, v2, PlaylistModel};
 	use crate::app::test::{self, Context};
 	use crate::app::{ndb, Error};
 	use crate::test_name;
@@ -539,7 +621,7 @@ mod test {
 			.await;
 
 		ctx.playlist_manager
-			.save_playlist(TEST_PLAYLIST_NAME, TEST_USER, Vec::new(), None)
+			.save_playlist(TEST_PLAYLIST_NAME, TEST_USER, Vec::new(), None, None)
 			.await
 			.unwrap();
 
@@ -566,12 +648,12 @@ mod test {
 		let songs = list_all_songs(&ctx).await;
 
 		ctx.playlist_manager
-			.save_playlist(TEST_PLAYLIST_NAME, TEST_USER, songs.clone(), None)
+			.save_playlist(TEST_PLAYLIST_NAME, TEST_USER, songs.clone(), None, None)
 			.await
 			.unwrap();
 
 		ctx.playlist_manager
-			.save_playlist(TEST_PLAYLIST_NAME, TEST_USER, songs.clone(), None)
+			.save_playlist(TEST_PLAYLIST_NAME, TEST_USER, songs.clone(), None, None)
 			.await
 			.unwrap();
 
@@ -595,7 +677,7 @@ mod test {
 		let songs = list_all_songs(&ctx).await;
 
 		ctx.playlist_manager
-			.save_playlist(TEST_PLAYLIST_NAME, TEST_USER, songs, None)
+			.save_playlist(TEST_PLAYLIST_NAME, TEST_USER, songs, None, None)
 			.await
 			.unwrap();
 
@@ -625,7 +707,7 @@ mod test {
 		let songs = list_all_songs(&ctx).await;
 
 		ctx.playlist_manager
-			.save_playlist(TEST_PLAYLIST_NAME, TEST_USER, songs, None)
+			.save_playlist(TEST_PLAYLIST_NAME, TEST_USER, songs, None, None)
 			.await
 			.unwrap();
 
@@ -658,7 +740,7 @@ mod test {
 
 		for name in ["ax", "b", "Ay", "B", "àz"] {
 			ctx.playlist_manager
-				.save_playlist(name, TEST_USER, Vec::new(), None)
+				.save_playlist(name, TEST_USER, Vec::new(), None, None)
 				.await
 				.unwrap();
 		}
@@ -690,7 +772,7 @@ mod test {
 		let songs = list_all_songs(&ctx).await;
 
 		ctx.playlist_manager
-			.save_playlist(TEST_PLAYLIST_NAME, TEST_USER, songs, None)
+			.save_playlist(TEST_PLAYLIST_NAME, TEST_USER, songs, None, None)
 			.await
 			.unwrap();
 
@@ -741,7 +823,7 @@ mod test {
 			.await;
 
 		ctx.playlist_manager
-			.save_playlist(TEST_PLAYLIST_NAME, TEST_USER, Vec::new(), None)
+			.save_playlist(TEST_PLAYLIST_NAME, TEST_USER, Vec::new(), None, None)
 			.await
 			.unwrap();
 
@@ -764,7 +846,7 @@ mod test {
 		let manager = &ctx.playlist_manager;
 
 		manager
-			.save_playlist(TEST_PLAYLIST_NAME, TEST_USER, Vec::new(), Some(true))
+			.save_playlist(TEST_PLAYLIST_NAME, TEST_USER, Vec::new(), Some(true), None)
 			.await
 			.unwrap();
 		let public = manager.list_public_playlists().await.unwrap();
@@ -798,7 +880,7 @@ mod test {
 		let manager = &ctx.playlist_manager;
 
 		manager
-			.save_playlist(TEST_PLAYLIST_NAME, TEST_USER, Vec::new(), Some(true))
+			.save_playlist(TEST_PLAYLIST_NAME, TEST_USER, Vec::new(), Some(true), None)
 			.await
 			.unwrap();
 		let before = manager.list_playlists(TEST_USER).await.unwrap();
@@ -806,7 +888,7 @@ mod test {
 
 		tokio::time::sleep(Duration::from_millis(5)).await;
 		manager
-			.save_playlist(TEST_PLAYLIST_NAME, TEST_USER, Vec::new(), None)
+			.save_playlist(TEST_PLAYLIST_NAME, TEST_USER, Vec::new(), None, None)
 			.await
 			.unwrap();
 		let after = manager.list_playlists(TEST_USER).await.unwrap();
@@ -824,7 +906,7 @@ mod test {
 		let manager = &ctx.playlist_manager;
 
 		manager
-			.save_playlist(TEST_PLAYLIST_NAME, TEST_USER, Vec::new(), Some(true))
+			.save_playlist(TEST_PLAYLIST_NAME, TEST_USER, Vec::new(), Some(true), None)
 			.await
 			.unwrap();
 		ctx.config_manager.delete_user(TEST_USER).await.unwrap();
@@ -886,7 +968,100 @@ mod test {
 				assert_eq!(playlist.virtual_paths.len(), 2);
 				assert_eq!(playlist.created_at, None);
 				assert!(!playlist.is_public);
+				assert!(playlist.description.is_empty());
 			}
 		}
+	}
+
+	#[test]
+	fn migrates_v2_playlists() {
+		let directory = PathBuf::from_iter(["test-output", "migrates_v2_playlists"]);
+		if directory.is_dir() {
+			std::fs::remove_dir_all(&directory).unwrap();
+		}
+		std::fs::create_dir_all(&directory).unwrap();
+
+		{
+			let mut models = native_db::Models::new();
+			models.define::<v1::PlaylistModel>().unwrap();
+			models.define::<v2::PlaylistModel>().unwrap();
+			let database = native_db::Builder::new()
+				.create(&models, directory.join("polaris.ndb"))
+				.unwrap();
+			let transaction = database.rw_transaction().unwrap();
+			transaction
+				.insert(v2::PlaylistModel {
+					owner: TEST_USER.to_owned(),
+					name: TEST_PLAYLIST_NAME.to_owned(),
+					is_public: true,
+					created_at: Some(Duration::from_secs(1234)),
+					duration: Duration::from_secs(42),
+					num_songs_by_genre: [("Jazz".to_owned(), 2)].into(),
+					virtual_paths: vec!["a.mp3".into(), "b.mp3".into()],
+				})
+				.unwrap();
+			transaction.commit().unwrap();
+		}
+
+		for _ in 0..2 {
+			let database = ndb::Manager::new(&directory).unwrap();
+			let transaction = database.r_transaction().unwrap();
+			let playlist = transaction
+				.get()
+				.primary::<PlaylistModel>((TEST_USER, TEST_PLAYLIST_NAME))
+				.unwrap()
+				.unwrap();
+			assert!(playlist.is_public);
+			assert_eq!(playlist.created_at, Some(Duration::from_secs(1234)));
+			assert_eq!(playlist.duration, Duration::from_secs(42));
+			assert_eq!(playlist.num_songs_by_genre["Jazz"], 2);
+			assert_eq!(playlist.virtual_paths.len(), 2);
+			assert!(playlist.description.is_empty());
+		}
+	}
+
+	#[tokio::test]
+	async fn can_edit_description() {
+		let ctx = test::ContextBuilder::new(test_name!())
+			.user(TEST_USER, TEST_PASSWORD, false)
+			.build()
+			.await;
+		let manager = &ctx.playlist_manager;
+
+		let save = |description: Option<&str>| {
+			manager.save_playlist(
+				TEST_PLAYLIST_NAME,
+				TEST_USER,
+				Vec::new(),
+				Some(true),
+				description.map(str::to_owned),
+			)
+		};
+		let read = || async {
+			let playlists = manager.list_playlists(TEST_USER).await.unwrap();
+			assert_eq!(playlists.len(), 1);
+			playlists[0].description.clone()
+		};
+
+		save(None).await.unwrap();
+		assert_eq!(read().await, "");
+		save(Some("First")).await.unwrap();
+		assert_eq!(read().await, "First");
+
+		// Overwriting without a description preserves it
+		save(None).await.unwrap();
+		assert_eq!(read().await, "First");
+
+		manager
+			.set_playlist_description(TEST_PLAYLIST_NAME, TEST_USER, "Second".to_owned())
+			.await
+			.unwrap();
+		assert_eq!(read().await, "Second");
+		assert!(manager.list_playlists(TEST_USER).await.unwrap()[0].is_public);
+
+		let missing = manager
+			.set_playlist_description("missing", TEST_USER, "Second".to_owned())
+			.await;
+		assert!(matches!(missing, Err(Error::PlaylistNotFound)));
 	}
 }
