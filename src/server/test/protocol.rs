@@ -244,6 +244,15 @@ pub fn long_albums<VERSION: ProtocolVersion>() -> Request<()> {
 		.unwrap()
 }
 
+pub fn mixes<VERSION: ProtocolVersion>() -> Request<()> {
+	Request::builder()
+		.header("Accept-Version", VERSION::header_value())
+		.method(Method::GET)
+		.uri("/api/mixes")
+		.body(())
+		.unwrap()
+}
+
 pub fn recent<VERSION: ProtocolVersion>() -> Request<()> {
 	Request::builder()
 		.header("Accept-Version", VERSION::header_value())

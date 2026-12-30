@@ -186,6 +186,21 @@ impl Manager {
 		.unwrap()
 	}
 
+	pub async fn get_mixes(&self) -> Vec<PathBuf> {
+		spawn_blocking({
+			let index_manager = self.clone();
+			move || {
+				let index = index_manager.index.read().unwrap();
+				index
+					.mixes
+					.get_or_init(|| index.collection.get_mixes(&index.dictionary))
+					.clone()
+			}
+		})
+		.await
+		.unwrap()
+	}
+
 	pub async fn get_artists(&self) -> Vec<ArtistHeader> {
 		spawn_blocking({
 			let index_manager = self.clone();
@@ -328,6 +343,9 @@ pub struct Index {
 	/// Worked out when first needed, and again after the collection changes
 	#[serde(skip)]
 	long_albums: OnceLock<Vec<AlbumHeader>>,
+	/// Same as above
+	#[serde(skip)]
+	mixes: OnceLock<Vec<PathBuf>>,
 }
 
 #[derive(Default, Clone)]
@@ -360,6 +378,7 @@ impl Builder {
 			collection: self.collection_builder.build(),
 			search: self.search_builder.build(),
 			long_albums: OnceLock::new(),
+			mixes: OnceLock::new(),
 		}
 	}
 }

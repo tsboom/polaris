@@ -123,6 +123,28 @@ async fn long_albums_leaves_out_short_albums() {
 }
 
 #[tokio::test]
+async fn mixes_requires_auth() {
+	let mut service = ServiceType::new(&test_name!()).await;
+	let request = protocol::mixes::<V8>();
+	let response = service.fetch(&request).await;
+	assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn mixes_leaves_out_short_songs() {
+	let mut service = ServiceType::new(&test_name!()).await;
+	service.complete_initial_setup().await;
+	service.login_admin().await;
+	service.index().await;
+	service.login().await;
+
+	let request = protocol::mixes::<V8>();
+	let response = service.fetch_json::<_, dto::SongList>(&request).await;
+	assert_eq!(response.status(), StatusCode::OK);
+	assert!(response.body().paths.is_empty());
+}
+
+#[tokio::test]
 async fn genres_requires_auth() {
 	let mut service = ServiceType::new(&test_name!()).await;
 	let request = protocol::genres::<V8>();

@@ -17,6 +17,8 @@ use crate::app::index::storage::{self, AlbumKey, ArtistKey, GenreKey, SongKey};
 
 use super::{dictionary, long_albums::is_long_album, storage::fetch_song};
 
+const MIX_MIN_DURATION: i64 = 30 * 60; // In seconds, exclusive
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct GenreHeader {
 	pub name: String,
@@ -109,6 +111,21 @@ impl Collection {
 				Some((title.to_owned(), song.duration.unwrap_or(0)))
 			}))
 		})
+	}
+
+	/// Lists files that last over half an hour
+	pub fn get_mixes(&self, dictionary: &Dictionary) -> Vec<PathBuf> {
+		let mut mixes = self
+			.songs
+			.iter()
+			.filter(|(_, s)| s.duration.is_some_and(|d| d > MIX_MIN_DURATION))
+			.map(|(k, _)| *k)
+			.collect::<Vec<_>>();
+		self.sort_songs(&mut mixes, dictionary);
+		mixes
+			.iter()
+			.map(|k| PathBuf::from(dictionary.resolve(&k.virtual_path.0)))
+			.collect()
 	}
 
 	fn list_albums(
@@ -617,6 +634,31 @@ mod test {
 		let dictionary = dictionary_builder.build();
 
 		(browser, dictionary)
+	}
+
+	#[test]
+	fn mixes_last_over_half_an_hour() {
+		let make_song = |path: &str, artist: &str, duration: Option<i64>| scanner::Song {
+			virtual_path: PathBuf::from(path),
+			artists: vec![artist.to_owned()],
+			duration,
+			..Default::default()
+		};
+		let (collection, strings) = setup_test(Vec::from([
+			make_song("Long.mp3", "Stratovarius", Some(2 * 60 * 60)),
+			make_song("Song.mp3", "FSOL", Some(4 * 60)),
+			make_song("Half an hour.mp3", "FSOL", Some(30 * 60)),
+			make_song("Slightly longer.mp3", "FSOL", Some(30 * 60 + 1)),
+			make_song("Unknown.mp3", "FSOL", None),
+		]));
+
+		assert_eq!(
+			collection.get_mixes(&strings),
+			vec![
+				PathBuf::from("Slightly longer.mp3"),
+				PathBuf::from("Long.mp3"),
+			]
+		);
 	}
 
 	#[test]

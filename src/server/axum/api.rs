@@ -53,6 +53,7 @@ pub fn router() -> OpenApiRouter<App> {
 		// Semantic
 		.routes(routes!(get_albums))
 		.routes(routes!(get_long_albums))
+		.routes(routes!(get_mixes))
 		.routes(routes!(get_recent_albums))
 		.routes(routes!(get_random_albums))
 		.routes(routes!(get_artists))
@@ -688,6 +689,27 @@ async fn get_long_albums(
 		.map(|a| a.into())
 		.collect();
 	Ok(Json(albums))
+}
+
+#[utoipa::path(
+	get,
+	path = "/mixes",
+	tag = "Collection",
+	description = "Lists songs that last over half an hour.",
+	security(
+		("auth_token" = []),
+		("auth_query_param" = []),
+	),
+	responses(
+		(status = 200, body = dto::SongList),
+	)
+)]
+async fn get_mixes(
+	_auth: Auth,
+	State(index_manager): State<index::Manager>,
+) -> Result<Json<dto::SongList>, APIError> {
+	let paths = index_manager.get_mixes().await;
+	Ok(Json(make_song_list(paths, &index_manager).await))
 }
 
 #[utoipa::path(
