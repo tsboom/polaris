@@ -127,6 +127,12 @@ pub fn store_song(
 		None => None,
 	};
 
+	let genres = song
+		.genres
+		.iter()
+		.filter_map(|g| dictionary_builder.get_or_intern_genre(g))
+		.collect();
+
 	let mut canonicalize = |s: &String| dictionary_builder.get_or_intern_canon(s);
 
 	Some(Song {
@@ -163,7 +169,7 @@ pub fn store_song(
 			.filter_map(&mut canonicalize)
 			.map(ArtistKey)
 			.collect(),
-		genres: song.genres.iter().filter_map(&mut canonicalize).collect(),
+		genres,
 		labels: song.labels.iter().filter_map(&mut canonicalize).collect(),
 		date_added: song.date_added,
 	})

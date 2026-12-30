@@ -5,6 +5,7 @@ use notify_debouncer_full::{
 };
 use rayon::{Scope, ThreadPoolBuilder};
 use regex::Regex;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -17,7 +18,16 @@ use tokio::sync::{Notify, RwLock};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
-use crate::app::{config, formats, index, Error};
+use crate::app::{config, formats, genres, index, Error};
+
+// Must be longer than the time without changes that a scan waits for
+#[cfg(not(test))]
+const EXTRA_GENRES_CHECK_INTERVAL: Duration = Duration::from_secs(30);
+#[cfg(test)]
+const EXTRA_GENRES_CHECK_INTERVAL: Duration = Duration::from_secs(3);
+
+// Genres from other sources than tags, by the real paths of songs
+type ExtraGenres = HashMap<PathBuf, Vec<String>>;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Directory {
@@ -84,12 +94,15 @@ pub struct Scanner {
 	pending_scan: Arc<Notify>,
 	status: Arc<RwLock<Status>>,
 	parameters: Arc<RwLock<Option<Parameters>>>,
+	extra_genres_path: PathBuf,
+	extra_genres_date: Arc<RwLock<Option<SystemTime>>>, // Of the file read by the most recent scan
 }
 
 impl Scanner {
 	pub async fn new(
 		index_manager: index::Manager,
 		config_manager: config::Manager,
+		extra_genres_path: PathBuf,
 	) -> Result<Self, Error> {
 		let scanner = Self {
 			index_manager,
@@ -99,6 +112,8 @@ impl Scanner {
 			pending_scan: Arc::new(Notify::new()),
 			status: Arc::new(RwLock::new(Status::default())),
 			parameters: Arc::default(),
+			extra_genres_path,
+			extra_genres_date: Arc::default(),
 		};
 
 		let abort_scan = Arc::new(Notify::new());
@@ -185,7 +200,43 @@ impl Scanner {
 				}
 			} => {},
 			_ = self.on_file_change.notified() => {},
+			_ = self.on_extra_genres_change() => {},
 		}
+	}
+
+	async fn on_extra_genres_change(&self) {
+		loop {
+			tokio::time::sleep(EXTRA_GENRES_CHECK_INTERVAL).await;
+			if self.get_extra_genres_date().await != *self.extra_genres_date.read().await {
+				break;
+			}
+		}
+	}
+
+	async fn get_extra_genres_date(&self) -> Option<SystemTime> {
+		let metadata = tokio::fs::metadata(&self.extra_genres_path).await.ok()?;
+		metadata.modified().ok()
+	}
+
+	/// These are optional, so problems with the file don't interrupt a scan
+	async fn read_extra_genres(&self) -> ExtraGenres {
+		// Read before the content, so that a change in between is noticed later
+		let date = self.get_extra_genres_date().await;
+		*self.extra_genres_date.write().await = date;
+		if date.is_none() {
+			return ExtraGenres::default();
+		}
+		let content = match tokio::fs::read(&self.extra_genres_path).await {
+			Ok(content) => content,
+			Err(e) => {
+				error!("Could not read extra genres: {e}");
+				return ExtraGenres::default();
+			}
+		};
+		serde_json::from_slice(&content).unwrap_or_else(|e| {
+			error!("Extra genres have an unexpected format: {e}");
+			ExtraGenres::default()
+		})
 	}
 
 	async fn read_parameters(&self) -> Parameters {
@@ -228,7 +279,8 @@ impl Scanner {
 
 		let (scan_directories_output, collection_directories_input) = channel();
 		let (scan_songs_output, collection_songs_input) = channel();
-		let scan = Scan::new(scan_directories_output, scan_songs_output, new_parameters);
+		let scan = Scan::new(scan_directories_output, scan_songs_output, new_parameters)
+			.with_extra_genres(self.read_extra_genres().await);
 
 		let mut scan_task_set = JoinSet::new();
 		let mut index_task_set = JoinSet::new();
@@ -357,6 +409,7 @@ struct Scan {
 	directories_output: Sender<Directory>,
 	songs_output: Sender<Song>,
 	parameters: Parameters,
+	extra_genres: Arc<ExtraGenres>,
 }
 
 impl Scan {
@@ -369,7 +422,13 @@ impl Scan {
 			directories_output,
 			songs_output,
 			parameters,
+			extra_genres: Arc::default(),
 		}
+	}
+
+	fn with_extra_genres(mut self, extra_genres: ExtraGenres) -> Self {
+		self.extra_genres = Arc::new(extra_genres);
+		self
 	}
 
 	pub fn run(self) -> Result<(), Error> {
@@ -383,6 +442,7 @@ impl Scan {
 		let directories_output = self.directories_output.clone();
 		let songs_output = self.songs_output.clone();
 		let artwork_regex = self.parameters.artwork_regex.clone();
+		let extra_genres = self.extra_genres.clone();
 
 		let thread_pool = ThreadPoolBuilder::new().num_threads(num_threads).build()?;
 		thread_pool.scope({
@@ -396,6 +456,7 @@ impl Scan {
 							directories_output.clone(),
 							songs_output.clone(),
 							artwork_regex.clone(),
+							extra_genres.clone(),
 						);
 					});
 				}
@@ -413,6 +474,7 @@ fn process_directory<P: AsRef<Path>, Q: AsRef<Path>>(
 	directories_output: Sender<Directory>,
 	songs_output: Sender<Song>,
 	artwork_regex: Option<Regex>,
+	extra_genres: Arc<ExtraGenres>,
 ) {
 	let read_dir = match fs::read_dir(&real_path) {
 		Ok(read_dir) => read_dir,
@@ -462,6 +524,7 @@ fn process_directory<P: AsRef<Path>, Q: AsRef<Path>>(
 				let directories_output = directories_output.clone();
 				let songs_output = songs_output.clone();
 				let artwork_regex = artwork_regex.clone();
+				let extra_genres = extra_genres.clone();
 				|scope| {
 					process_directory(
 						scope,
@@ -470,10 +533,13 @@ fn process_directory<P: AsRef<Path>, Q: AsRef<Path>>(
 						directories_output,
 						songs_output,
 						artwork_regex,
+						extra_genres,
 					);
 				}
 			});
 		} else if let Some(metadata) = formats::read_metadata(&entry_real_path) {
+			let mut song_genres = metadata.genres;
+			song_genres.extend(extra_genres.get(&entry_real_path).into_iter().flatten().cloned());
 			songs.push(Song {
 				real_path: entry_real_path.clone(),
 				virtual_path: entry_virtual_path.clone(),
@@ -488,7 +554,7 @@ fn process_directory<P: AsRef<Path>, Q: AsRef<Path>>(
 				duration: metadata.duration.map(|n| n as i64),
 				lyricists: metadata.lyricists,
 				composers: metadata.composers,
-				genres: metadata.genres,
+				genres: genres::clean(&song_genres),
 				labels: metadata.labels,
 				date_added: get_date_created(&entry_real_path).unwrap_or_default(),
 			});
@@ -626,5 +692,60 @@ mod test {
 		})
 		.await
 		.expect("Index did not populate");
+	}
+
+	#[tokio::test]
+	async fn scan_cleans_and_adds_genres() {
+		let song_path: PathBuf = ["test-data", "small-collection", "Khemmis", "Hunted"]
+			.iter()
+			.collect::<PathBuf>()
+			.join("02 - Candlelight.mp3");
+		let parameters = Parameters {
+			artwork_regex: None,
+			mount_dirs: vec![config::MountDir {
+				source: ["test-data", "small-collection"].iter().collect(),
+				name: "root".to_owned(),
+			}],
+		};
+		let get_genres = |extra_genres: ExtraGenres| {
+			let (directories_sender, _directories_receiver) = channel();
+			let (songs_sender, songs_receiver) = channel();
+			Scan::new(directories_sender, songs_sender, parameters.clone())
+				.with_extra_genres(extra_genres)
+				.run()
+				.unwrap();
+			let song = songs_receiver.iter().find(|s| s.real_path == song_path);
+			song.unwrap().genres
+		};
+
+		let mut expected = get_genres(ExtraGenres::default());
+		let extra = vec!["doom metal".to_owned(), "Rock / Metal".to_owned()];
+		let genres = get_genres(HashMap::from([(song_path.clone(), extra)]));
+		for genre in ["Doom Metal", "Rock", "Metal"] {
+			if !expected.iter().any(|g| g == genre) {
+				expected.push(genre.to_owned());
+			}
+		}
+		assert_eq!(genres, expected);
+	}
+
+	#[tokio::test]
+	async fn scanner_reacts_to_extra_genres() {
+		let builder = test::ContextBuilder::new(test_name!())
+			.mount("root", "test-data/small-collection");
+		let extra_genres_path = builder.test_directory.join("extra-genres.json");
+		let ctx = builder.build().await;
+
+		let song_path = "test-data/small-collection/Khemmis/Hunted/02 - Candlelight.mp3";
+		let content = serde_json::json!({ song_path: ["Zouk"] }).to_string();
+		std::fs::write(extra_genres_path, content).unwrap();
+
+		tokio::time::timeout(Duration::from_secs(20), async {
+			while ctx.index_manager.get_genre("Zouk".to_owned()).await.is_err() {
+				tokio::time::sleep(Duration::from_millis(100)).await;
+			}
+		})
+		.await
+		.expect("Genre was not added");
 	}
 }

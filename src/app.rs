@@ -12,6 +12,7 @@ pub mod auth;
 pub mod config;
 pub mod ddns;
 pub mod formats;
+pub mod genres;
 pub mod index;
 pub mod listeners;
 pub mod ndb;
@@ -202,7 +203,12 @@ impl App {
 		let ddns_manager = ddns::Manager::new(config_manager.clone());
 		let ndb_manager = ndb::Manager::new(&paths.data_dir_path)?;
 		let index_manager = index::Manager::new(&paths.data_dir_path).await?;
-		let scanner = scanner::Scanner::new(index_manager.clone(), config_manager.clone()).await?;
+		let scanner = scanner::Scanner::new(
+			index_manager.clone(),
+			config_manager.clone(),
+			paths.data_dir_path.join("extra-genres.json"),
+		)
+		.await?;
 		let peaks_manager = peaks::Manager::new(peaks_dir_path);
 		let playlist_manager =
 			playlist::Manager::new(config_manager.clone(), index_manager.clone(), ndb_manager);

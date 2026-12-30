@@ -110,7 +110,13 @@ impl Search {
 		value: &str,
 	) -> IntSet<SongKey> {
 		match operator {
-			TextOp::Eq => self.text_fields[field].find_exact(dictionary, value),
+			TextOp::Eq => {
+				let spur = match field {
+					TextField::Genre => dictionary.get_genre(value),
+					_ => dictionary.get_canon(value),
+				};
+				self.text_fields[field].find_exact(spur)
+			}
 			TextOp::Like => self.text_fields[field].find_like(dictionary, value),
 		}
 	}
@@ -203,9 +209,8 @@ impl TextFieldIndex {
 			.collect()
 	}
 
-	pub fn find_exact(&self, dictionary: &Dictionary, value: &str) -> IntSet<SongKey> {
-		dictionary
-			.get_canon(value)
+	pub fn find_exact(&self, value: Option<Spur>) -> IntSet<SongKey> {
+		value
 			.and_then(|s| self.exact.get(&s))
 			.cloned()
 			.unwrap_or_default()

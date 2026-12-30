@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use tokio::task::spawn_blocking;
 use zip::{write::FileOptions, ZipArchive, ZipWriter};
 
-use crate::app::{config, index, ndb, Error};
+use crate::app::{config, genres, index, ndb, Error};
 
 #[derive(Clone)]
 pub struct Manager {
@@ -183,15 +183,25 @@ pub mod v3 {
 
 impl From<PlaylistModel> for PlaylistHeader {
 	fn from(p: PlaylistModel) -> Self {
+		// Older playlists were saved with several genres in one name
+		let num_songs = p.virtual_paths.len();
+		let mut num_songs_by_genre = HashMap::<String, u32>::new();
+		for (name, count) in &p.num_songs_by_genre {
+			for genre in genres::clean(&[name]) {
+				let total = num_songs_by_genre.entry(genre).or_default();
+				*total = (*total + count).min(num_songs as u32);
+			}
+		}
+
 		Self {
 			name: p.name,
 			owner: p.owner,
 			description: p.description,
 			is_public: p.is_public,
 			created_at: p.created_at,
-			num_songs: p.virtual_paths.len(),
+			num_songs,
 			duration: p.duration,
-			num_songs_by_genre: p.num_songs_by_genre.into_iter().collect(),
+			num_songs_by_genre,
 		}
 	}
 }
@@ -203,6 +213,14 @@ impl From<PlaylistModel> for Playlist {
 			header: p.into(),
 		}
 	}
+}
+
+fn count_genres(songs: &[index::Song]) -> HashMap<String, u32> {
+	let mut num_songs_by_genre = HashMap::new();
+	for genre in songs.iter().flat_map(|s| &s.genres) {
+		*num_songs_by_genre.entry(genre.clone()).or_default() += 1;
+	}
+	num_songs_by_genre
 }
 
 impl Manager {
@@ -219,24 +237,49 @@ impl Manager {
 	}
 
 	pub async fn list_playlists(&self, owner: &str) -> Result<Vec<PlaylistHeader>, Error> {
-		spawn_blocking({
+		let playlists = spawn_blocking({
 			let manager = self.clone();
 			let owner = owner.to_owned();
 			move || {
 				let transaction = manager.db.r_transaction()?;
-				let mut playlists = transaction
+				let playlists = transaction
 					.scan()
 					.secondary::<PlaylistModel>(PlaylistModelKey::owner)?
 					.range(owner.as_str()..=owner.as_str())?
 					.filter_map(|p| p.ok())
-					.map(PlaylistHeader::from)
+					.map(Playlist::from)
 					.collect::<Vec<_>>();
-				sort_playlists(&mut playlists);
 				Ok(playlists)
 			}
 		})
 		.await?
-		.map_err(|e| Error::NativeDatabase(Box::new(e)))
+		.map_err(|e| Error::NativeDatabase(Box::new(e)))?;
+		Ok(self.make_headers(playlists).await)
+	}
+
+	async fn make_headers(&self, playlists: Vec<Playlist>) -> Vec<PlaylistHeader> {
+		let mut headers = Vec::with_capacity(playlists.len());
+		for playlist in playlists {
+			headers.push(self.update_genres(playlist).await.header);
+		}
+		sort_playlists(&mut headers);
+		headers
+	}
+
+	/// Genres of songs can change after a playlist was saved
+	async fn update_genres(&self, mut playlist: Playlist) -> Playlist {
+		let songs = self
+			.index_manager
+			.get_songs(playlist.songs.clone())
+			.await
+			.into_iter()
+			.filter_map(|s| s.ok())
+			.collect::<Vec<_>>();
+		// Songs may be missing while the collection is being scanned
+		if !songs.is_empty() && songs.len() == playlist.songs.len() {
+			playlist.header.num_songs_by_genre = count_genres(&songs);
+		}
+		playlist
 	}
 
 	/// Lists playlists which users have chosen to share with everyone
@@ -250,24 +293,24 @@ impl Manager {
 			.map(|u| u.name)
 			.collect::<HashSet<_>>();
 
-		spawn_blocking({
+		let playlists = spawn_blocking({
 			let manager = self.clone();
 			move || {
 				let transaction = manager.db.r_transaction()?;
-				let mut playlists = transaction
+				let playlists = transaction
 					.scan()
 					.primary::<PlaylistModel>()?
 					.all()?
 					.filter_map(|p| p.ok())
 					.filter(|p| p.is_public && users.contains(&p.owner))
-					.map(PlaylistHeader::from)
+					.map(Playlist::from)
 					.collect::<Vec<_>>();
-				sort_playlists(&mut playlists);
 				Ok(playlists)
 			}
 		})
 		.await?
-		.map_err(|e| Error::NativeDatabase(Box::new(e)))
+		.map_err(|e| Error::NativeDatabase(Box::new(e)))?;
+		Ok(self.make_headers(playlists).await)
 	}
 
 	/// When `is_public` is not specified, existing playlists keep their visibility and new ones are private.
@@ -300,12 +343,7 @@ impl Manager {
 					.filter_map(|s| s.duration.map(|d| d as u64))
 					.sum();
 
-				let mut num_songs_by_genre = BTreeMap::<String, u32>::new();
-				for song in &songs {
-					for genre in &song.genres {
-						*num_songs_by_genre.entry(genre.clone()).or_default() += 1;
-					}
-				}
+				let num_songs_by_genre = count_genres(&songs).into_iter().collect();
 
 				let virtual_paths = songs.into_iter().map(|s| s.virtual_path).collect();
 
@@ -401,7 +439,7 @@ impl Manager {
 	}
 
 	pub async fn read_playlist(&self, name: &str, owner: &str) -> Result<Playlist, Error> {
-		spawn_blocking({
+		let playlist = spawn_blocking({
 			let manager = self.clone();
 			let owner = owner.to_owned();
 			let name = name.to_owned();
@@ -417,7 +455,8 @@ impl Manager {
 				}
 			}
 		})
-		.await?
+		.await??;
+		Ok(self.update_genres(playlist).await)
 	}
 
 	pub async fn delete_playlist(&self, name: &str, owner: &str) -> Result<(), Error> {
@@ -1018,6 +1057,22 @@ mod test {
 			assert_eq!(playlist.virtual_paths.len(), 2);
 			assert!(playlist.description.is_empty());
 		}
+	}
+
+	#[test]
+	fn splits_genres_of_older_playlists() {
+		let header = super::PlaylistHeader::from(PlaylistModel {
+			num_songs_by_genre: [
+				("House, Techno".to_owned(), 2),
+				("techno".to_owned(), 1),
+				("misc".to_owned(), 1),
+			]
+			.into(),
+			virtual_paths: vec!["a.mp3".into(), "b.mp3".into(), "c.mp3".into()],
+			..Default::default()
+		});
+		let expected = [("House".to_owned(), 2), ("Techno".to_owned(), 3)];
+		assert_eq!(header.num_songs_by_genre, expected.into());
 	}
 
 	#[tokio::test]

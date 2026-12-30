@@ -16,6 +16,11 @@ pub fn sanitize(s: &str) -> String {
 	cleaned.to_lowercase()
 }
 
+/// Genres are kept apart from other text, or they would be spelled like the first song or artist with a similar name
+fn make_genre_key(name: &str) -> String {
+	format!("genre\0{}", sanitize(name))
+}
+
 pub fn make_collator() -> CollatorBorrowed<'static> {
 	let options = {
 		let mut o = CollatorOptions::default();
@@ -46,6 +51,10 @@ impl Dictionary {
 
 	pub fn get_canon<S: AsRef<str>>(&self, string: S) -> Option<Spur> {
 		self.canon.get(&sanitize(string.as_ref())).copied()
+	}
+
+	pub fn get_genre<S: AsRef<str>>(&self, name: S) -> Option<Spur> {
+		self.canon.get(&make_genre_key(name.as_ref())).copied()
 	}
 
 	pub fn resolve(&self, spur: &Spur) -> &str {
@@ -114,5 +123,16 @@ impl Builder {
 					.to_owned(),
 			),
 		}
+	}
+
+	pub fn get_or_intern_genre<S: AsRef<str>>(&mut self, name: S) -> Option<Spur> {
+		if sanitize(name.as_ref()).is_empty() {
+			return None;
+		}
+		let spur = self
+			.canon
+			.entry(make_genre_key(name.as_ref()))
+			.or_insert_with(|| self.strings.get_or_intern(name.as_ref()));
+		Some(*spur)
 	}
 }

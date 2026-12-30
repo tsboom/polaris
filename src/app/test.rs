@@ -51,9 +51,13 @@ impl ContextBuilder {
 			.unwrap();
 		let ndb_manager = ndb::Manager::new(&self.test_directory).unwrap();
 		let index_manager = index::Manager::new(&self.test_directory).await.unwrap();
-		let scanner = scanner::Scanner::new(index_manager.clone(), config_manager.clone())
-			.await
-			.unwrap();
+		let scanner = scanner::Scanner::new(
+			index_manager.clone(),
+			config_manager.clone(),
+			self.test_directory.join("extra-genres.json"),
+		)
+		.await
+		.unwrap();
 		let playlist_manager = playlist::Manager::new(
 			config_manager.clone(),
 			index_manager.clone(),

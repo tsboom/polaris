@@ -14,6 +14,8 @@
 - Added an endpoint to see who is online and what they are playing.
 - Browsers can now keep thumbnails instead of downloading them every time.
 - WAV and AIFF files now have a duration, even without a length tag. So do MP3 files without any tags, or with unexpected data in them.
+- Genre tags that list several genres, such as `House, Techno`, are now split into separate genres. Different spellings of the same genre are merged.
+- Genres from other sources can be added to songs with a file named `extra-genres.json` in the data directory. It holds an object with lists of genres by the path of each song.
 - Fixed a security issue where authenticated users could read files from the server filesystem other than the music collection.
 
 ### General
