@@ -1169,7 +1169,12 @@ mod test {
 				make_track("e.mp3", "E", 1, "Eno", None),
 				make_track("f.mp3", "F", 1, "Fatima", None),
 			])),
-			[["Dajae"], ["Eno"], ["Fatima"], ["Various Artists"]]
+			[
+				vec!["Dajae"],
+				vec!["Eno"],
+				vec!["Fatima"],
+				vec!["Joeski", "Slam", "Virgo"]
+			]
 		);
 	}
 
