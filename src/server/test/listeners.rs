@@ -30,10 +30,12 @@ async fn lists_what_other_users_are_playing() {
 		vec![
 			dto::Listener {
 				username: TEST_USERNAME_ADMIN.into(),
+				display_name: None,
 				song: None,
 			},
 			dto::Listener {
 				username: TEST_USERNAME.into(),
+				display_name: None,
 				song: Some("collection/song.mp3".into()),
 			},
 		]

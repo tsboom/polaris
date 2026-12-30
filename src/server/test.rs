@@ -10,6 +10,7 @@ use std::time::Duration;
 pub mod constants;
 pub mod protocol;
 
+mod account;
 mod admin;
 mod auth;
 mod browser;

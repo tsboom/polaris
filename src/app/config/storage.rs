@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 pub struct User {
 	pub name: String,
 	#[serde(skip_serializing_if = "Option::is_none")]
+	pub display_name: Option<String>,
+	#[serde(skip_serializing_if = "Option::is_none")]
 	pub admin: Option<bool>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub initial_password: Option<String>,

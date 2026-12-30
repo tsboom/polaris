@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use pbkdf2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
@@ -52,6 +53,25 @@ pub fn hash_password(password: &str) -> Result<String, Error> {
 	}
 }
 
+/// Requirements for passwords that users choose for themselves. Length matters most, and the rest rules out the passwords
+/// that are guessed first.
+pub fn is_strong_password(password: &str, username: &str) -> bool {
+	const MIN_LENGTH: usize = 10;
+	const MIN_DISTINCT_CHARACTERS: usize = 5;
+	const COMMON: [&str; 4] = ["password", "qwerty", "123456", "letmein"];
+
+	let lowercase = password.to_lowercase();
+	let username = username.to_lowercase();
+	let distinct = lowercase.chars().collect::<HashSet<_>>().len();
+
+	password.chars().count() >= MIN_LENGTH
+		&& distinct >= MIN_DISTINCT_CHARACTERS
+		&& password.chars().any(|c| c.is_alphabetic())
+		&& password.chars().any(|c| !c.is_alphabetic())
+		&& !COMMON.iter().any(|c| lowercase.contains(c))
+		&& (username.chars().count() < 3 || !lowercase.contains(&username))
+}
+
 pub fn verify_password(password_hash: &str, attempted_password: &str) -> bool {
 	match PasswordHash::new(password_hash) {
 		Ok(h) => Pbkdf2
@@ -96,4 +116,31 @@ pub fn decode_auth_token(
 		return Err(Error::IncorrectAuthorizationScope);
 	}
 	Ok(authorization)
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	#[test]
+	fn accepts_strong_passwords() {
+		for password in ["quiet-harbor-7", "correct horse battery", "Zq8!vn2#Lk"] {
+			assert!(is_strong_password(password, "alice"), "{password}");
+		}
+	}
+
+	#[test]
+	fn rejects_weak_passwords() {
+		for password in [
+			"",
+			"short-1",
+			"onlyletters",
+			"9081726354",
+			"aaaaaaaaa1",
+			"Password2026",
+			"my-Alice-2026",
+		] {
+			assert!(!is_strong_password(password, "alice"), "{password}");
+		}
+	}
 }

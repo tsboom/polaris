@@ -111,6 +111,10 @@ pub struct ListeningReport {
 pub struct Listener {
 	#[schema(examples("alice"))]
 	pub username: String,
+	/// Name chosen by the user, if any
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[schema(examples("Alice Smith"))]
+	pub display_name: Option<String>,
 	/// Path of the song this user is playing, if any
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub song: Option<String>,
@@ -120,6 +124,7 @@ impl From<listeners::Listener> for Listener {
 	fn from(l: listeners::Listener) -> Self {
 		Self {
 			username: l.username,
+			display_name: None,
 			song: l.song,
 		}
 	}
@@ -139,6 +144,10 @@ pub struct PlaylistHeader {
 	/// Name of the user who created the playlist
 	#[schema(examples("alice"))]
 	pub owner: String,
+	/// Name chosen by the owner, if any
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[schema(examples("Alice Smith"))]
+	pub owner_display_name: Option<String>,
 	/// Free-form text written by the owner. Empty when there is none.
 	#[serde(default)]
 	#[schema(examples("Songs for a rainy day"))]
@@ -159,6 +168,7 @@ impl From<playlist::PlaylistHeader> for PlaylistHeader {
 			duration: header.duration.as_secs(),
 			num_songs: header.num_songs,
 			owner: header.owner,
+			owner_display_name: None,
 			description: header.description,
 			is_public: header.is_public,
 			created_at: header.created_at.map(|d| d.as_secs()),
@@ -203,6 +213,10 @@ pub struct PlaylistVisibility {
 pub struct User {
 	#[schema(examples("alice"))]
 	pub name: String,
+	/// Name chosen by the user, if any
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[schema(examples("Alice Smith"))]
+	pub display_name: Option<String>,
 	#[schema(examples(true, false))]
 	pub is_admin: bool,
 }
@@ -211,6 +225,7 @@ impl From<config::User> for User {
 	fn from(u: config::User) -> Self {
 		Self {
 			name: u.name,
+			display_name: u.display_name,
 			is_admin: u.admin == Some(true),
 		}
 	}
@@ -232,6 +247,32 @@ pub struct UserUpdate {
 	pub new_password: Option<String>,
 	#[schema(examples(true, false))]
 	pub new_is_admin: Option<bool>,
+}
+
+/// The user who is signed in
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Account {
+	#[schema(examples("alice"))]
+	pub username: String,
+	/// Shown to other people instead of the username, if any
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[schema(examples("Alice Smith"))]
+	pub display_name: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct DisplayName {
+	/// Leave empty to go back to the username
+	#[schema(examples("Alice Smith"))]
+	pub display_name: String,
+}
+
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct PasswordChange {
+	#[schema(examples("secret-password!!"))]
+	pub current_password: String,
+	#[schema(examples("quiet-harbor-7"))]
+	pub new_password: String,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, ToSchema)]

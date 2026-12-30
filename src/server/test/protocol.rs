@@ -118,6 +118,35 @@ pub fn delete_user(username: &str) -> Request<()> {
 		.unwrap()
 }
 
+pub fn account() -> Request<()> {
+	Request::builder()
+		.method(Method::GET)
+		.uri("/api/account")
+		.body(())
+		.unwrap()
+}
+
+pub fn set_display_name(display_name: &str) -> Request<dto::DisplayName> {
+	Request::builder()
+		.method(Method::PUT)
+		.uri("/api/account/display_name")
+		.body(dto::DisplayName {
+			display_name: display_name.into(),
+		})
+		.unwrap()
+}
+
+pub fn change_password(current: &str, new: &str) -> Request<dto::PasswordChange> {
+	Request::builder()
+		.method(Method::PUT)
+		.uri("/api/account/password")
+		.body(dto::PasswordChange {
+			current_password: current.into(),
+			new_password: new.into(),
+		})
+		.unwrap()
+}
+
 pub fn trigger_index() -> Request<()> {
 	Request::builder()
 		.method(Method::POST)

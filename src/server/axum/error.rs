@@ -30,6 +30,11 @@ impl IntoResponse for APIError {
 			APIError::SongNotFound => StatusCode::NOT_FOUND,
 			APIError::EmbeddedArtworkNotFound => StatusCode::NOT_FOUND,
 			APIError::EmptyPassword => StatusCode::BAD_REQUEST,
+			// Clients sign out when they receive UNAUTHORIZED
+			APIError::IncorrectCurrentPassword => StatusCode::FORBIDDEN,
+			APIError::WeakPassword => StatusCode::BAD_REQUEST,
+			APIError::InvalidDisplayName => StatusCode::BAD_REQUEST,
+			APIError::DuplicateDisplayName => StatusCode::CONFLICT,
 			APIError::EmptyUsername => StatusCode::BAD_REQUEST,
 			APIError::IncorrectCredentials => StatusCode::UNAUTHORIZED,
 			APIError::Internal => StatusCode::INTERNAL_SERVER_ERROR,

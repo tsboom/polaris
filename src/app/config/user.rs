@@ -6,6 +6,8 @@ use super::Config;
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct User {
 	pub name: String,
+	/// Shown to other people instead of the name
+	pub display_name: Option<String>,
 	pub admin: Option<bool>,
 	pub initial_password: Option<String>,
 	pub hashed_password: String,
@@ -29,6 +31,7 @@ impl TryFrom<storage::User> for User {
 
 		Ok(Self {
 			name: user.name,
+			display_name: user.display_name,
 			admin: user.admin,
 			initial_password: user.initial_password,
 			hashed_password,
@@ -40,6 +43,7 @@ impl From<User> for storage::User {
 	fn from(user: User) -> Self {
 		Self {
 			name: user.name,
+			display_name: user.display_name,
 			admin: user.admin,
 			initial_password: user.initial_password,
 			hashed_password: Some(user.hashed_password),
@@ -77,6 +81,7 @@ impl Config {
 
 		self.users.push(User {
 			name: username.to_owned(),
+			display_name: None,
 			admin: Some(admin),
 			initial_password: None,
 			hashed_password: password_hash,
@@ -142,6 +147,36 @@ impl Config {
 	pub fn set_password(&mut self, username: &str, password: &str) -> Result<(), Error> {
 		let user = self.get_user_mut(username).ok_or(Error::UserNotFound)?;
 		user.hashed_password = auth::hash_password(password)?;
+		Ok(())
+	}
+
+	/// An empty name removes the display name
+	pub fn set_display_name(&mut self, username: &str, display_name: &str) -> Result<(), Error> {
+		const MAX_LENGTH: usize = 40;
+
+		let display_name = display_name.trim();
+		if display_name.chars().count() > MAX_LENGTH || display_name.chars().any(char::is_control) {
+			return Err(Error::InvalidDisplayName);
+		}
+
+		// Nobody can pass for someone else
+		let lowercase = display_name.to_lowercase();
+		let is_taken = self.users.iter().any(|u| {
+			u.name != username
+				&& (u.name.to_lowercase() == lowercase
+					|| u.display_name.as_ref().map(|n| n.to_lowercase()).as_ref()
+						== Some(&lowercase))
+		});
+		if is_taken {
+			return Err(Error::DuplicateDisplayName);
+		}
+
+		let user = self.get_user_mut(username).ok_or(Error::UserNotFound)?;
+		user.display_name = match display_name {
+			"" => None,
+			n if n == username => None,
+			n => Some(n.to_owned()),
+		};
 		Ok(())
 	}
 
@@ -330,5 +365,76 @@ mod test {
 
 		assert_eq!(&authorization.username, TEST_USERNAME);
 		assert_eq!(authorization.scope, auth::Scope::PolarisAuth);
+	}
+
+	#[tokio::test]
+	async fn can_change_own_password() {
+		let ctx = test::ContextBuilder::new(test_name!()).build().await;
+		let manager = &ctx.config_manager;
+		manager
+			.create_user(TEST_USERNAME, TEST_PASSWORD, false)
+			.await
+			.unwrap();
+
+		let result = manager.change_password(TEST_USERNAME, "wrong", "quiet-harbor-7");
+		assert!(matches!(
+			result.await.unwrap_err(),
+			Error::IncorrectCurrentPassword
+		));
+
+		let result = manager.change_password(TEST_USERNAME, TEST_PASSWORD, "secret");
+		assert!(matches!(result.await.unwrap_err(), Error::WeakPassword));
+		assert!(manager.login(TEST_USERNAME, TEST_PASSWORD).await.is_ok());
+
+		manager
+			.change_password(TEST_USERNAME, TEST_PASSWORD, "quiet-harbor-7")
+			.await
+			.unwrap();
+		assert!(manager.login(TEST_USERNAME, TEST_PASSWORD).await.is_err());
+		assert!(manager.login(TEST_USERNAME, "quiet-harbor-7").await.is_ok());
+	}
+
+	#[tokio::test]
+	async fn can_set_and_remove_display_name() {
+		let ctx = test::ContextBuilder::new(test_name!()).build().await;
+		let manager = &ctx.config_manager;
+		manager
+			.create_user(TEST_USERNAME, TEST_PASSWORD, false)
+			.await
+			.unwrap();
+
+		manager
+			.set_display_name(TEST_USERNAME, " Walter W. ")
+			.await
+			.unwrap();
+		let user = manager.get_user(TEST_USERNAME).await.unwrap();
+		assert_eq!(user.display_name.as_deref(), Some("Walter W."));
+		assert!(manager.login(TEST_USERNAME, TEST_PASSWORD).await.is_ok());
+
+		manager.set_display_name(TEST_USERNAME, "").await.unwrap();
+		let user = manager.get_user(TEST_USERNAME).await.unwrap();
+		assert_eq!(user.display_name, None);
+	}
+
+	#[tokio::test]
+	async fn rejects_bad_display_names() {
+		let ctx = test::ContextBuilder::new(test_name!()).build().await;
+		let manager = &ctx.config_manager;
+		for name in [TEST_USERNAME, "Jesse"] {
+			manager
+				.create_user(name, TEST_PASSWORD, false)
+				.await
+				.unwrap();
+		}
+		manager.set_display_name("Jesse", "Captain").await.unwrap();
+
+		for name in ["jesse", "CAPTAIN"] {
+			let result = manager.set_display_name(TEST_USERNAME, name).await;
+			assert!(matches!(result.unwrap_err(), Error::DuplicateDisplayName));
+		}
+		for name in ["a\nb".to_owned(), "a".repeat(41)] {
+			let result = manager.set_display_name(TEST_USERNAME, &name).await;
+			assert!(matches!(result.unwrap_err(), Error::InvalidDisplayName));
+		}
 	}
 }

@@ -63,6 +63,14 @@ pub enum APIError {
 	MultipartError(String, u16),
 	#[error("Cannot remove your own admin privilege")]
 	OwnAdminPrivilegeRemoval,
+	#[error("Current password is incorrect")]
+	IncorrectCurrentPassword,
+	#[error("Password is too easy to guess")]
+	WeakPassword,
+	#[error("Display name is too long or contains unsupported characters")]
+	InvalidDisplayName,
+	#[error("Display name is already used by someone else")]
+	DuplicateDisplayName,
 	#[error("Could not hash password")]
 	PasswordHashing,
 	#[error("Playlist not found")]
@@ -165,6 +173,10 @@ impl From<app::Error> for APIError {
 			app::Error::DuplicateUsername => APIError::DuplicateUsername,
 			app::Error::EmptyUsername => APIError::EmptyUsername,
 			app::Error::EmptyPassword => APIError::EmptyPassword,
+			app::Error::IncorrectCurrentPassword => APIError::IncorrectCurrentPassword,
+			app::Error::WeakPassword => APIError::WeakPassword,
+			app::Error::InvalidDisplayName => APIError::InvalidDisplayName,
+			app::Error::DuplicateDisplayName => APIError::DuplicateDisplayName,
 			app::Error::IncorrectUsername => APIError::IncorrectCredentials,
 			app::Error::IncorrectPassword => APIError::IncorrectCredentials,
 			app::Error::InvalidAuthToken => APIError::IncorrectCredentials,

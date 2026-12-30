@@ -10,6 +10,7 @@
 - Playlists can now have a description.
 - ⚠️ The playlists database is upgraded automatically when Polaris starts. Previous versions of Polaris cannot read playlists from an upgraded database.
 - API version is now 8.3.
+- Users can now choose a display name and change their own password.
 - Added an endpoint to see who is online and what they are playing.
 - Browsers can now keep thumbnails instead of downloading them every time.
 - Fixed a security issue where authenticated users could read files from the server filesystem other than the music collection.

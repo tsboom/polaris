@@ -41,6 +41,9 @@ pub fn router() -> OpenApiRouter<App> {
 		.routes(routes!(post_user))
 		.routes(routes!(delete_user, put_user))
 		.routes(routes!(get_users))
+		.routes(routes!(get_account))
+		.routes(routes!(put_account_display_name))
+		.routes(routes!(put_account_password))
 		.routes(routes!(post_listening))
 		// File browser
 		.routes(routes!(get_browse_root))
@@ -382,6 +385,91 @@ async fn delete_user(
 	}
 	config_manager.delete_user(&name).await?;
 	Ok(())
+}
+
+#[utoipa::path(
+	get,
+	path = "/account",
+	tag = "User Management",
+	description = "Describes the account of the current user.",
+	security(
+		("auth_token" = []),
+		("auth_query_param" = []),
+	),
+	responses(
+		(status = 200, body = dto::Account),
+	)
+)]
+async fn get_account(
+	auth: Auth,
+	State(config_manager): State<config::Manager>,
+) -> Result<Json<dto::Account>, APIError> {
+	let user = config_manager.get_user(auth.get_username()).await?;
+	Ok(Json(dto::Account {
+		username: user.name,
+		display_name: user.display_name,
+	}))
+}
+
+#[utoipa::path(
+	put,
+	path = "/account/display_name",
+	tag = "User Management",
+	description = "Chooses the name that other people see for the current user, who still signs in with the same username.",
+	security(
+		("auth_token" = []),
+		("auth_query_param" = []),
+	),
+	request_body = dto::DisplayName,
+	responses(
+		(status = 200),
+		(status = 400),
+		(status = 409)
+	)
+)]
+async fn put_account_display_name(
+	auth: Auth,
+	State(config_manager): State<config::Manager>,
+	Json(input): Json<dto::DisplayName>,
+) -> Result<(), APIError> {
+	config_manager
+		.set_display_name(auth.get_username(), &input.display_name)
+		.await?;
+	Ok(())
+}
+
+#[utoipa::path(
+	put,
+	path = "/account/password",
+	tag = "User Management",
+	description = "Changes the password of the current user. All existing tokens of this user stop working, so the response contains a new one.\n\nNew passwords need at least 10 characters, with a letter and something other than a letter. They must not contain the username or common passwords.",
+	security(
+		("auth_token" = []),
+		("auth_query_param" = []),
+	),
+	request_body = dto::PasswordChange,
+	responses(
+		(status = 200, body = dto::Authorization),
+		(status = 400),
+		(status = 403)
+	)
+)]
+async fn put_account_password(
+	auth: Auth,
+	State(config_manager): State<config::Manager>,
+	Json(input): Json<dto::PasswordChange>,
+) -> Result<Json<dto::Authorization>, APIError> {
+	let username = auth.get_username();
+	config_manager
+		.change_password(username, &input.current_password, &input.new_password)
+		.await?;
+	let auth::Token(token) = config_manager.login(username, &input.new_password).await?;
+	let is_admin = config_manager.get_user(username).await?.is_admin();
+	Ok(Json(dto::Authorization {
+		username: username.clone(),
+		token,
+		is_admin,
+	}))
 }
 
 #[utoipa::path(
@@ -962,6 +1050,7 @@ async fn get_search(
 )]
 async fn post_listening(
 	auth: Auth,
+	State(config_manager): State<config::Manager>,
 	State(listeners_manager): State<listeners::Manager>,
 	Json(report): Json<dto::ListeningReport>,
 ) -> Json<Vec<dto::Listener>> {
@@ -969,7 +1058,17 @@ async fn post_listening(
 	let song = report.song.filter(|s| s.len() <= MAX_LENGTH);
 	let client_id: String = report.client_id.chars().take(64).collect();
 	let listeners = listeners_manager.report(auth.get_username(), &client_id, song);
-	Json(listeners.into_iter().map(|l| l.into()).collect())
+	let display_names = config_manager.get_display_names().await;
+	Json(
+		listeners
+			.into_iter()
+			.map(|l| {
+				let mut listener: dto::Listener = l.into();
+				listener.display_name = display_names.get(&listener.username).cloned();
+				listener
+			})
+			.collect(),
+	)
 }
 
 #[utoipa::path(
@@ -987,12 +1086,13 @@ async fn post_listening(
 )]
 async fn get_playlists(
 	auth: Auth,
+	State(config_manager): State<config::Manager>,
 	State(playlist_manager): State<playlist::Manager>,
 ) -> Result<Json<Vec<dto::PlaylistHeader>>, APIError> {
 	let playlists = playlist_manager.list_playlists(auth.get_username()).await?;
-	let playlists = playlists.into_iter().map(|p| p.into()).collect();
-
-	Ok(Json(playlists))
+	Ok(Json(
+		make_playlist_headers(playlists, &config_manager).await,
+	))
 }
 
 #[utoipa::path(
@@ -1073,6 +1173,26 @@ async fn put_playlist_description(
 	Ok(())
 }
 
+fn make_playlist_header(
+	header: playlist::PlaylistHeader,
+	display_names: &HashMap<String, String>,
+) -> dto::PlaylistHeader {
+	let mut header: dto::PlaylistHeader = header.into();
+	header.owner_display_name = display_names.get(&header.owner).cloned();
+	header
+}
+
+async fn make_playlist_headers(
+	headers: Vec<playlist::PlaylistHeader>,
+	config_manager: &config::Manager,
+) -> Vec<dto::PlaylistHeader> {
+	let display_names = config_manager.get_display_names().await;
+	headers
+		.into_iter()
+		.map(|h| make_playlist_header(h, &display_names))
+		.collect()
+}
+
 #[utoipa::path(
 	get,
 	path = "/playlists/public",
@@ -1088,12 +1208,13 @@ async fn put_playlist_description(
 )]
 async fn get_public_playlists(
 	_auth: Auth,
+	State(config_manager): State<config::Manager>,
 	State(playlist_manager): State<playlist::Manager>,
 ) -> Result<Json<Vec<dto::PlaylistHeader>>, APIError> {
 	let playlists = playlist_manager.list_public_playlists().await?;
-	let playlists = playlists.into_iter().map(|p| p.into()).collect();
-
-	Ok(Json(playlists))
+	Ok(Json(
+		make_playlist_headers(playlists, &config_manager).await,
+	))
 }
 
 #[utoipa::path(
@@ -1117,16 +1238,15 @@ async fn get_public_playlists(
 async fn get_public_playlist(
 	_auth: Auth,
 	_api_version: APIMajorVersion,
+	State(config_manager): State<config::Manager>,
 	State(index_manager): State<index::Manager>,
 	State(playlist_manager): State<playlist::Manager>,
 	Path((owner, name)): Path<(String, String)>,
 ) -> Result<Json<dto::Playlist>, APIError> {
 	let playlist = playlist_manager.read_public_playlist(&name, &owner).await?;
 	let songs = make_song_list(playlist.songs, &index_manager).await;
-	Ok(Json(dto::Playlist {
-		header: playlist.header.into(),
-		songs,
-	}))
+	let header = make_playlist_header(playlist.header, &config_manager.get_display_names().await);
+	Ok(Json(dto::Playlist { header, songs }))
 }
 
 #[utoipa::path(
@@ -1149,6 +1269,7 @@ async fn get_public_playlist(
 async fn get_playlist(
 	auth: Auth,
 	_api_version: APIMajorVersion,
+	State(config_manager): State<config::Manager>,
 	State(index_manager): State<index::Manager>,
 	State(playlist_manager): State<playlist::Manager>,
 	Path(name): Path<String>,
@@ -1157,10 +1278,8 @@ async fn get_playlist(
 		.read_playlist(&name, auth.get_username())
 		.await?;
 	let songs = make_song_list(playlist.songs, &index_manager).await;
-	Ok(Json(dto::Playlist {
-		header: playlist.header.into(),
-		songs,
-	}))
+	let header = make_playlist_header(playlist.header, &config_manager.get_display_names().await);
+	Ok(Json(dto::Playlist { header, songs }))
 }
 
 #[utoipa::path(

@@ -1,4 +1,5 @@
 use std::{
+	collections::HashMap,
 	path::{Path, PathBuf},
 	sync::Arc,
 	time::Duration,
@@ -253,6 +254,38 @@ impl Manager {
 	pub async fn set_password(&self, username: &str, password: &str) -> Result<(), Error> {
 		self.mutate_fallible(|c| c.set_password(username, password))
 			.await
+	}
+
+	/// Unlike `set_password`, this is for users who change their own password
+	pub async fn change_password(
+		&self,
+		username: &str,
+		current_password: &str,
+		new_password: &str,
+	) -> Result<(), Error> {
+		let user = self.get_user(username).await?;
+		if !auth::verify_password(&user.hashed_password, current_password) {
+			return Err(Error::IncorrectCurrentPassword);
+		}
+		if !auth::is_strong_password(new_password, username) {
+			return Err(Error::WeakPassword);
+		}
+		self.set_password(username, new_password).await
+	}
+
+	pub async fn set_display_name(&self, username: &str, display_name: &str) -> Result<(), Error> {
+		self.mutate_fallible(|c| c.set_display_name(username, display_name))
+			.await
+	}
+
+	/// By username, for the users who have one
+	pub async fn get_display_names(&self) -> HashMap<String, String> {
+		let config = self.config.read().await;
+		config
+			.users
+			.iter()
+			.filter_map(|u| Some((u.name.clone(), u.display_name.clone()?)))
+			.collect()
 	}
 
 	pub async fn authenticate(

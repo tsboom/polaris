@@ -148,6 +148,14 @@ pub enum Error {
 	InvalidatedAuthToken,
 	#[error("Incorrect authorization scope")]
 	IncorrectAuthorizationScope,
+	#[error("Current password is incorrect")]
+	IncorrectCurrentPassword,
+	#[error("Password is too easy to guess")]
+	WeakPassword,
+	#[error("Display name is too long or contains unsupported characters")]
+	InvalidDisplayName,
+	#[error("Display name is already used by someone else")]
+	DuplicateDisplayName,
 	#[error("Failed to hash password")]
 	PasswordHashing,
 	#[error("Failed to encode authorization token")]
