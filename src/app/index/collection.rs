@@ -1,8 +1,8 @@
 use std::{
 	borrow::BorrowMut,
 	cmp::Ordering,
-	collections::{HashMap, HashSet},
-	path::PathBuf,
+	collections::{BTreeSet, HashMap, HashSet},
+	path::{Path, PathBuf},
 };
 
 use itertools::Itertools;
@@ -18,6 +18,7 @@ use crate::app::index::storage::{self, AlbumKey, ArtistKey, GenreKey, SongKey};
 use super::{dictionary, long_albums::is_long_album, storage::fetch_song};
 
 const MIX_MIN_DURATION: i64 = 30 * 60; // In seconds, exclusive
+const MAX_GUESSED_GENRES: usize = 2;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct GenreHeader {
@@ -57,6 +58,20 @@ pub struct AlbumHeader {
 	pub artists: Vec<String>,
 	pub year: Option<i64>,
 	pub date_added: i64,
+}
+
+/// Songs that last over half an hour
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Mixes {
+	pub paths: Vec<PathBuf>,
+	/// Only for songs without any genre
+	pub guessed_genres: HashMap<PathBuf, Vec<String>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AlbumGenres {
+	pub header: AlbumHeader,
+	pub genres: Vec<String>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -114,17 +129,82 @@ impl Collection {
 	}
 
 	/// Lists files that last over half an hour
-	pub fn get_mixes(&self, dictionary: &Dictionary) -> Vec<PathBuf> {
-		let mut mixes = self
+	pub fn get_mixes(&self, dictionary: &Dictionary) -> Mixes {
+		let mut keys = self
 			.songs
 			.iter()
 			.filter(|(_, s)| s.duration.is_some_and(|d| d > MIX_MIN_DURATION))
 			.map(|(k, _)| *k)
 			.collect::<Vec<_>>();
-		self.sort_songs(&mut mixes, dictionary);
+		self.sort_songs(&mut keys, dictionary);
+
+		let mut mixes = Mixes::default();
+		for song in keys.iter().filter_map(|k| self.songs.get(k)) {
+			let path = PathBuf::from(dictionary.resolve(&song.virtual_path.0));
+			if song.genres.is_empty() {
+				let genres = self.guess_genres(song, dictionary);
+				if !genres.is_empty() {
+					mixes.guessed_genres.insert(path.clone(), genres);
+				}
+			}
+			mixes.paths.push(path);
+		}
 		mixes
+	}
+
+	/// Returns the most common genres in other songs by the same artists
+	fn guess_genres(&self, song: &storage::Song, dictionary: &Dictionary) -> Vec<String> {
+		let mut artists = song.artists.iter().copied().collect::<Vec<_>>();
+		artists.extend(song.album_artists.iter().copied());
+
+		// Files without tags are often named "Artist - Title"
+		let title = song.title.map(|t| dictionary.resolve(&t).to_owned());
+		let file_name = Path::new(dictionary.resolve(&song.virtual_path.0))
+			.file_stem()
+			.map(|s| s.to_string_lossy().into_owned());
+		for name in [title, file_name].into_iter().flatten() {
+			if let Some((artist, _)) = name.split_once(" - ") {
+				artists.extend(dictionary.get_canon(artist.trim()).map(ArtistKey));
+			}
+		}
+
+		let exceptions = [dictionary.get("Various Artists"), dictionary.get("VA")];
+		let mut counts = artists
 			.iter()
-			.map(|k| PathBuf::from(dictionary.resolve(&k.virtual_path.0)))
+			.filter(|a| !exceptions.contains(&Some(a.0)))
+			.filter_map(|a| self.artists.get(a))
+			.map(|a| &a.num_songs_by_genre)
+			// The first artist with known genres is the most relevant one
+			.find(|genres| !genres.is_empty())
+			.into_iter()
+			.flatten()
+			.map(|(genre, count)| (*count, dictionary.resolve(genre).to_owned()))
+			.collect::<Vec<_>>();
+		counts.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+		counts
+			.into_iter()
+			.take(MAX_GUESSED_GENRES)
+			.map(|(_, genre)| genre)
+			.collect()
+	}
+
+	/// Lists the genres of the songs in each album
+	pub fn get_album_genres(&self, dictionary: &Dictionary) -> Vec<AlbumGenres> {
+		self.albums
+			.values()
+			.map(|album| {
+				let genres = album
+					.songs
+					.iter()
+					.filter_map(|key| self.songs.get(key))
+					.flat_map(|song| song.genres.iter())
+					.map(|genre| dictionary.resolve(genre).to_owned())
+					.collect::<BTreeSet<_>>();
+				AlbumGenres {
+					header: make_album_header(album, dictionary),
+					genres: genres.into_iter().collect(),
+				}
+			})
 			.collect()
 	}
 
@@ -653,12 +733,64 @@ mod test {
 		]));
 
 		assert_eq!(
-			collection.get_mixes(&strings),
+			collection.get_mixes(&strings).paths,
 			vec![
 				PathBuf::from("Slightly longer.mp3"),
 				PathBuf::from("Long.mp3"),
 			]
 		);
+	}
+
+	#[test]
+	fn guesses_genres_of_mixes() {
+		let make_song = |path: &str, artists: &[&str], genres: &[&str], duration| scanner::Song {
+			virtual_path: PathBuf::from(path),
+			artists: artists.iter().map(|a| a.to_string()).collect(),
+			genres: genres.iter().map(|g| g.to_string()).collect(),
+			duration: Some(duration),
+			..Default::default()
+		};
+		let (collection, strings) = setup_test(Vec::from([
+			make_song("1.mp3", &["FSOL"], &["Ambient"], 300),
+			make_song("2.mp3", &["FSOL"], &["Ambient", "Techno"], 300),
+			make_song("3.mp3", &["FSOL"], &["Ambient", "Techno", "Folk"], 300),
+			make_song("Tagged.mp3", &["FSOL"], &["Jazz"], 4000),
+			make_song("By artist.mp3", &["FSOL"], &[], 4000),
+			make_song("fsol - By name.mp3", &[], &[], 4000),
+			make_song("Someone - Unknown.mp3", &[], &[], 4000),
+		]));
+
+		let expected = vec!["Ambient".to_owned(), "Techno".to_owned()];
+		let mixes = collection.get_mixes(&strings);
+		assert_eq!(mixes.paths.len(), 4);
+		assert_eq!(
+			mixes.guessed_genres,
+			HashMap::from([
+				(PathBuf::from("By artist.mp3"), expected.clone()),
+				(PathBuf::from("fsol - By name.mp3"), expected),
+			])
+		);
+	}
+
+	#[test]
+	fn lists_genres_of_albums() {
+		let make_song = |path: &str, genre: &str| scanner::Song {
+			virtual_path: PathBuf::from(path),
+			artists: vec!["FSOL".to_owned()],
+			album: Some("Lifeforms".to_owned()),
+			genres: vec![genre.to_owned()],
+			year: Some(1994),
+			..Default::default()
+		};
+		let (collection, strings) = setup_test(Vec::from([
+			make_song("1.mp3", "Techno"),
+			make_song("2.mp3", "Ambient"),
+			make_song("3.mp3", "Techno"),
+		]));
+		let albums = collection.get_album_genres(&strings);
+		assert_eq!(albums.len(), 1);
+		assert_eq!(albums[0].header.year, Some(1994));
+		assert_eq!(albums[0].genres, vec!["Ambient", "Techno"]);
 	}
 
 	#[test]

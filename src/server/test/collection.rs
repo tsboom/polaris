@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use http::StatusCode;
 
 use crate::{
@@ -5,6 +7,7 @@ use crate::{
 		dto,
 		test::{
 			add_trailing_slash,
+			constants::TEST_MOUNT_NAME,
 			protocol::{self, V8},
 			ServiceType, TestService,
 		},
@@ -139,9 +142,52 @@ async fn mixes_leaves_out_short_songs() {
 	service.login().await;
 
 	let request = protocol::mixes::<V8>();
-	let response = service.fetch_json::<_, dto::SongList>(&request).await;
+	let response = service.fetch_json::<_, dto::Mixes>(&request).await;
 	assert_eq!(response.status(), StatusCode::OK);
-	assert!(response.body().paths.is_empty());
+	assert!(response.body().songs.paths.is_empty());
+}
+
+#[tokio::test]
+async fn album_genres_golden_path() {
+	let mut service = ServiceType::new(&test_name!()).await;
+	let request = protocol::album_genres::<V8>();
+	let response = service.fetch(&request).await;
+	assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+	service.complete_initial_setup().await;
+	service.login_admin().await;
+	service.index().await;
+	service.login().await;
+
+	let response = service
+		.fetch_json::<_, Vec<dto::AlbumGenres>>(&request)
+		.await;
+	assert_eq!(response.status(), StatusCode::OK);
+	assert_eq!(response.body().len(), 3);
+	assert!(response.body().iter().any(|a| !a.genres.is_empty()));
+}
+
+#[tokio::test]
+async fn song_tags_golden_path() {
+	let mut service = ServiceType::new(&test_name!()).await;
+	let path: PathBuf = [TEST_MOUNT_NAME, "Khemmis", "Hunted", "02 - Candlelight.mp3"]
+		.iter()
+		.collect();
+	let request = protocol::song_tags(dto::GetSongsBulkInput {
+		paths: vec![path.clone(), PathBuf::from("Missing.mp3")],
+	});
+	let response = service.fetch(&request).await;
+	assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+	service.complete_initial_setup().await;
+	service.login_admin().await;
+	service.index().await;
+	service.login().await;
+
+	let response = service.fetch_json::<_, Vec<dto::SongTags>>(&request).await;
+	assert_eq!(response.status(), StatusCode::OK);
+	assert_eq!(response.body().len(), 1);
+	assert_eq!(response.body()[0].path, path);
 }
 
 #[tokio::test]

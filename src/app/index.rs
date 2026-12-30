@@ -18,7 +18,9 @@ mod search;
 mod storage;
 
 pub use browser::File;
-pub use collection::{Album, AlbumHeader, Artist, ArtistHeader, Genre, GenreHeader, Song};
+pub use collection::{
+	Album, AlbumGenres, AlbumHeader, Artist, ArtistHeader, Genre, GenreHeader, Mixes, Song,
+};
 use storage::{store_song, AlbumKey, ArtistKey, GenreKey, InternPath, SongKey};
 
 #[derive(Clone)]
@@ -186,7 +188,7 @@ impl Manager {
 		.unwrap()
 	}
 
-	pub async fn get_mixes(&self) -> Vec<PathBuf> {
+	pub async fn get_mixes(&self) -> Mixes {
 		spawn_blocking({
 			let index_manager = self.clone();
 			move || {
@@ -194,6 +196,21 @@ impl Manager {
 				index
 					.mixes
 					.get_or_init(|| index.collection.get_mixes(&index.dictionary))
+					.clone()
+			}
+		})
+		.await
+		.unwrap()
+	}
+
+	pub async fn get_album_genres(&self) -> Vec<AlbumGenres> {
+		spawn_blocking({
+			let index_manager = self.clone();
+			move || {
+				let index = index_manager.index.read().unwrap();
+				index
+					.album_genres
+					.get_or_init(|| index.collection.get_album_genres(&index.dictionary))
 					.clone()
 			}
 		})
@@ -345,7 +362,10 @@ pub struct Index {
 	long_albums: OnceLock<Vec<AlbumHeader>>,
 	/// Same as above
 	#[serde(skip)]
-	mixes: OnceLock<Vec<PathBuf>>,
+	mixes: OnceLock<Mixes>,
+	/// Same as above
+	#[serde(skip)]
+	album_genres: OnceLock<Vec<AlbumGenres>>,
 }
 
 #[derive(Default, Clone)]
@@ -379,6 +399,7 @@ impl Builder {
 			search: self.search_builder.build(),
 			long_albums: OnceLock::new(),
 			mixes: OnceLock::new(),
+			album_genres: OnceLock::new(),
 		}
 	}
 }

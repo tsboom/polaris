@@ -19,6 +19,7 @@ pub mod pcm_duration;
 pub mod peaks;
 pub mod playlist;
 pub mod scanner;
+pub mod song_tags;
 pub mod thumbnail;
 
 #[cfg(test)]

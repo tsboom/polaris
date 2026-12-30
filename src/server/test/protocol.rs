@@ -244,6 +244,15 @@ pub fn long_albums<VERSION: ProtocolVersion>() -> Request<()> {
 		.unwrap()
 }
 
+pub fn album_genres<VERSION: ProtocolVersion>() -> Request<()> {
+	Request::builder()
+		.header("Accept-Version", VERSION::header_value())
+		.method(Method::GET)
+		.uri("/api/albums/genres")
+		.body(())
+		.unwrap()
+}
+
 pub fn mixes<VERSION: ProtocolVersion>() -> Request<()> {
 	Request::builder()
 		.header("Accept-Version", VERSION::header_value())
@@ -276,6 +285,14 @@ pub fn songs(songs: dto::GetSongsBulkInput) -> Request<dto::GetSongsBulkInput> {
 	Request::builder()
 		.method(Method::POST)
 		.uri("/api/songs")
+		.body(songs)
+		.unwrap()
+}
+
+pub fn song_tags(songs: dto::GetSongsBulkInput) -> Request<dto::GetSongsBulkInput> {
+	Request::builder()
+		.method(Method::POST)
+		.uri("/api/song_tags")
 		.body(songs)
 		.unwrap()
 }

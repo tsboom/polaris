@@ -650,6 +650,46 @@ pub struct GetSongsBulkInput {
 	pub paths: Vec<PathBuf>,
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct SongTags {
+	#[schema(value_type = String, examples("my_music/destiny.mp3"))]
+	pub path: PathBuf,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub comment: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[schema(examples(128))]
+	pub bpm: Option<u32>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub label: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Mixes {
+	#[serde(flatten)]
+	pub songs: SongList,
+	/// Likely genres of songs without a genre tag
+	#[serde(default)]
+	#[schema(value_type = HashMap<String, Vec<String>>)]
+	pub guessed_genres: HashMap<PathBuf, Vec<String>>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct AlbumGenres {
+	#[serde(flatten)]
+	pub header: AlbumHeader,
+	#[schema(examples(json!(["Jazz", "Soul"])))]
+	pub genres: Vec<String>,
+}
+
+impl From<index::AlbumGenres> for AlbumGenres {
+	fn from(a: index::AlbumGenres) -> Self {
+		Self {
+			header: a.header.into(),
+			genres: a.genres,
+		}
+	}
+}
+
 #[derive(Default, Serialize, Deserialize, ToSchema)]
 pub struct GetSongsBulkOutput {
 	pub songs: Vec<Song>,

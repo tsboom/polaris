@@ -11,13 +11,17 @@ use axum_extra::headers::Range;
 use axum_extra::TypedHeader;
 use axum_range::{KnownSize, Ranged};
 use http::{header, HeaderMap};
+use rayon::prelude::*;
 use regex::Regex;
 use tokio::io::AsyncSeekExt;
 use tower_http::{compression::CompressionLayer, CompressionLevel};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::{
-	app::{aiff, auth, config, ddns, index, listeners, peaks, playlist, scanner, thumbnail, App},
+	app::{
+		aiff, auth, config, ddns, index, listeners, peaks, playlist, scanner, song_tags,
+		thumbnail, App,
+	},
 	server::{
 		dto, error::APIError, APIMajorVersion, API_ARRAY_SEPARATOR, API_MAJOR_VERSION,
 		API_MINOR_VERSION,
@@ -54,6 +58,7 @@ pub fn router() -> OpenApiRouter<App> {
 		.routes(routes!(get_albums))
 		.routes(routes!(get_long_albums))
 		.routes(routes!(get_mixes))
+		.routes(routes!(get_album_genres))
 		.routes(routes!(get_recent_albums))
 		.routes(routes!(get_random_albums))
 		.routes(routes!(get_artists))
@@ -79,6 +84,7 @@ pub fn router() -> OpenApiRouter<App> {
 		.routes(routes!(import_playlists))
 		// Media
 		.routes(routes!(get_songs))
+		.routes(routes!(get_song_tags))
 		.routes(routes!(get_peaks))
 		.routes(routes!(get_thumbnail))
 		// Layers
@@ -695,21 +701,50 @@ async fn get_long_albums(
 	get,
 	path = "/mixes",
 	tag = "Collection",
-	description = "Lists songs that last over half an hour.",
+	description = "Lists songs that last over half an hour. Genres of songs without a genre tag are guessed from other songs by the same artist.",
 	security(
 		("auth_token" = []),
 		("auth_query_param" = []),
 	),
 	responses(
-		(status = 200, body = dto::SongList),
+		(status = 200, body = dto::Mixes),
 	)
 )]
 async fn get_mixes(
 	_auth: Auth,
 	State(index_manager): State<index::Manager>,
-) -> Result<Json<dto::SongList>, APIError> {
-	let paths = index_manager.get_mixes().await;
-	Ok(Json(make_song_list(paths, &index_manager).await))
+) -> Result<Json<dto::Mixes>, APIError> {
+	let mixes = index_manager.get_mixes().await;
+	Ok(Json(dto::Mixes {
+		songs: make_song_list(mixes.paths, &index_manager).await,
+		guessed_genres: mixes.guessed_genres,
+	}))
+}
+
+#[utoipa::path(
+	get,
+	path = "/albums/genres",
+	tag = "Collection",
+	description = "Lists all albums in the music collection with the genres of their songs, in no particular order.",
+	security(
+		("auth_token" = []),
+		("auth_query_param" = []),
+	),
+	responses(
+		(status = 200, body = Vec<dto::AlbumGenres>),
+	)
+)]
+async fn get_album_genres(
+	_auth: Auth,
+	State(index_manager): State<index::Manager>,
+) -> Result<Json<Vec<dto::AlbumGenres>>, APIError> {
+	let albums = index_manager
+		.get_album_genres()
+		.await
+		.into_iter()
+		.map(|a| a.into())
+		.collect();
+	Ok(Json(albums))
 }
 
 #[utoipa::path(
@@ -821,6 +856,46 @@ async fn get_songs(
 	}
 
 	Ok(Json(output))
+}
+
+#[utoipa::path(
+	post,
+	path = "/song_tags",
+	tag = "Collection",
+	description = "Reads comments, BPM and record labels from specific songs. Songs whose tags could not be read are left out.",
+	security(
+		("auth_token" = []),
+		("auth_query_param" = []),
+	),
+	request_body = dto::GetSongsBulkInput,
+	responses(
+		(status = 200, body = Vec<dto::SongTags>),
+	)
+)]
+async fn get_song_tags(
+	_auth: Auth,
+	State(index_manager): State<index::Manager>,
+	songs: Json<dto::GetSongsBulkInput>,
+) -> Result<Json<Vec<dto::SongTags>>, APIError> {
+	let songs = index_manager.get_songs(songs.0.paths).await;
+	let tags = tokio::task::spawn_blocking(move || {
+		songs
+			.into_par_iter()
+			.filter_map(Result::ok)
+			.filter_map(|song| {
+				let tags = song_tags::read_song_tags(&song.real_path)?;
+				Some(dto::SongTags {
+					path: song.virtual_path,
+					comment: tags.comment,
+					bpm: tags.bpm,
+					label: tags.label,
+				})
+			})
+			.collect::<Vec<_>>()
+	})
+	.await
+	.unwrap_or_default();
+	Ok(Json(tags))
 }
 
 #[utoipa::path(
