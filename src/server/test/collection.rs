@@ -310,3 +310,42 @@ async fn genre_songs_golden_path() {
 	let song_list = response.body();
 	assert_eq!(song_list.paths.len(), 5);
 }
+
+#[tokio::test]
+async fn lists_collections() {
+	let mut service = ServiceType::new(&test_name!()).await;
+	service.complete_initial_setup().await;
+	let request = protocol::collections();
+	let response = service.fetch(&request).await;
+	assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+	service.login().await;
+	let response = service.fetch_json::<_, Vec<String>>(&request).await;
+	assert_eq!(response.status(), StatusCode::OK);
+	assert_eq!(response.body(), &[TEST_MOUNT_NAME]);
+}
+
+#[tokio::test]
+async fn can_hide_collections() {
+	let mut service = ServiceType::new(&test_name!()).await;
+	service.complete_initial_setup().await;
+	service.login_admin().await;
+	service.index().await;
+	service.login().await;
+
+	for (hidden, num_albums) in [
+		(format!("[\"{TEST_MOUNT_NAME}\"]"), 0),
+		("[\"Something else\"]".to_owned(), 3),
+		("not JSON".to_owned(), 3),
+	] {
+		let mut request = protocol::random::<V8>();
+		request
+			.headers_mut()
+			.insert("x-hidden-collections", hidden.parse().unwrap());
+		let response = service
+			.fetch_json::<_, Vec<dto::AlbumHeader>>(&request)
+			.await;
+		assert_eq!(response.status(), StatusCode::OK);
+		assert_eq!(response.body().len(), num_albums);
+	}
+}

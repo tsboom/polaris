@@ -24,6 +24,7 @@ mod auth;
 mod error;
 mod logger;
 mod version;
+mod visible;
 
 #[cfg(test)]
 pub mod test;

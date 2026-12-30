@@ -70,6 +70,14 @@ pub fn put_mount_dirs(dirs: Vec<dto::MountDir>) -> Request<Vec<dto::MountDir>> {
 		.unwrap()
 }
 
+pub fn collections() -> Request<()> {
+	Request::builder()
+		.method(Method::GET)
+		.uri("/api/collections")
+		.body(())
+		.unwrap()
+}
+
 pub fn get_settings() -> Request<()> {
 	Request::builder()
 		.method(Method::GET)

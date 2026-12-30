@@ -15,7 +15,9 @@ use unicase::UniCase;
 use crate::app::index::dictionary::Dictionary;
 use crate::app::index::storage::{self, AlbumKey, ArtistKey, GenreKey, SongKey};
 
-use super::{dictionary, long_albums::is_long_album, storage::fetch_song};
+use super::{
+	dictionary, is_in_collections, long_albums::is_long_album, storage::fetch_song,
+};
 
 const MIX_MIN_DURATION: i64 = 30 * 60; // In seconds, exclusive
 const MAX_GUESSED_GENRES: usize = 2;
@@ -110,6 +112,18 @@ pub struct Collection {
 }
 
 impl Collection {
+	/// Leaves out songs from the mount directories with these names
+	pub fn without(&self, dictionary: &Dictionary, hidden: &BTreeSet<String>) -> Collection {
+		let mut builder = Builder::default();
+		for song in self.songs.values() {
+			let virtual_path = Path::new(dictionary.resolve(&song.virtual_path.0));
+			if !is_in_collections(virtual_path, hidden) {
+				builder.add_song(song);
+			}
+		}
+		builder.build()
+	}
+
 	pub fn get_albums(&self, dictionary: &Dictionary) -> Vec<AlbumHeader> {
 		self.list_albums(dictionary, |_| true)
 	}
@@ -714,6 +728,41 @@ mod test {
 		let dictionary = dictionary_builder.build();
 
 		(browser, dictionary)
+	}
+
+	#[test]
+	fn can_leave_out_mount_directories() {
+		let make_song = |path: &str, artist: &str, album: &str| scanner::Song {
+			virtual_path: PathBuf::from(path),
+			artists: vec![artist.to_owned()],
+			album: Some(album.to_owned()),
+			genres: vec![format!("{artist} genre")],
+			..Default::default()
+		};
+		let (collection, strings) = setup_test(Vec::from([
+			make_song("home/a.mp3", "FSOL", "Lifeforms"),
+			make_song("home/b.mp3", "Shared", "Split"),
+			make_song("home 2/c.mp3", "Shared", "Split"),
+			make_song("home 2/home/d.mp3", "Stratovarius", "Destiny"),
+		]));
+
+		let hidden = BTreeSet::from(["home".to_owned()]);
+		let visible = collection.without(&strings, &hidden);
+		assert_eq!(visible.num_songs(), 2);
+
+		let mut albums: Vec<_> = visible
+			.get_albums(&strings)
+			.into_iter()
+			.map(|a| a.name)
+			.collect();
+		albums.sort();
+		assert_eq!(albums, ["Destiny", "Split"]);
+
+		let artists = visible.get_artists(&strings);
+		assert_eq!(artists.len(), 2);
+		assert!(artists.iter().all(|a| a.num_songs == 1));
+		assert_eq!(visible.get_genres(&strings).len(), 2);
+		assert_eq!(collection.num_songs(), 4);
 	}
 
 	#[test]

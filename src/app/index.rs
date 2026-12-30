@@ -1,6 +1,7 @@
 use std::{
+	collections::{BTreeSet, HashMap},
 	path::{Path, PathBuf},
-	sync::{Arc, OnceLock, RwLock},
+	sync::{Arc, Mutex, OnceLock, RwLock},
 };
 
 use log::{error, info};
@@ -23,10 +24,14 @@ pub use collection::{
 };
 use storage::{store_song, AlbumKey, ArtistKey, GenreKey, InternPath, SongKey};
 
+/// How many different choices of hidden collections to keep in memory
+const MAX_VIEWS: usize = 16;
+
 #[derive(Clone)]
 pub struct Manager {
 	index_file_path: PathBuf,
 	index: Arc<RwLock<Index>>, // Not a tokio RwLock as we want to do CPU-bound work with Index and lock this inside spawn_blocking()
+	hidden: Arc<BTreeSet<String>>,
 }
 
 impl Manager {
@@ -38,6 +43,7 @@ impl Manager {
 		let index_manager = Self {
 			index_file_path: directory.join("collection.index"),
 			index: Arc::default(),
+			hidden: Arc::default(),
 		};
 
 		match index_manager.try_restore_index().await {
@@ -47,6 +53,15 @@ impl Manager {
 		};
 
 		Ok(index_manager)
+	}
+
+	/// Leaves out music from the collections (mount directories) with these names.
+	/// Songs, albums, artists and genres can still be requested by name, for example when they are in a playlist.
+	pub fn hiding(&self, hidden: BTreeSet<String>) -> Self {
+		Self {
+			hidden: Arc::new(hidden),
+			..self.clone()
+		}
 	}
 
 	pub async fn is_index_empty(&self) -> bool {
@@ -110,7 +125,15 @@ impl Manager {
 			let index_manager = self.clone();
 			move || {
 				let index = index_manager.index.read().unwrap();
-				index.browser.browse(&index.dictionary, virtual_path)
+				let is_root = virtual_path.as_os_str().is_empty();
+				let mut files = index.browser.browse(&index.dictionary, virtual_path)?;
+				if is_root {
+					files.retain(|f| {
+						let (File::Directory(path) | File::Song(path)) = f;
+						!is_in_collections(path, &index_manager.hidden)
+					});
+				}
+				Ok(files)
 			}
 		})
 		.await
@@ -122,7 +145,12 @@ impl Manager {
 			let index_manager = self.clone();
 			move || {
 				let index = index_manager.index.read().unwrap();
-				index.browser.flatten(&index.dictionary, virtual_path)
+				let is_root = virtual_path.as_os_str().is_empty();
+				let mut paths = index.browser.flatten(&index.dictionary, virtual_path)?;
+				if is_root {
+					paths.retain(|p| !is_in_collections(p, &index_manager.hidden));
+				}
+				Ok(paths)
 			}
 		})
 		.await
@@ -134,7 +162,9 @@ impl Manager {
 			let index_manager = self.clone();
 			move || {
 				let index = index_manager.index.read().unwrap();
-				index.collection.get_genres(&index.dictionary)
+				let view = index.get_view(&index_manager.hidden);
+				let (collection, _) = index.resolve_view(&view);
+				collection.get_genres(&index.dictionary)
 			}
 		})
 		.await
@@ -151,9 +181,11 @@ impl Manager {
 					.get(&name)
 					.ok_or_else(|| Error::GenreNotFound)?;
 				let genre_key = GenreKey(name);
-				index
-					.collection
-					.get_genre(&index.dictionary, genre_key)
+				let view = index.get_view(&index_manager.hidden);
+				let (collection, _) = index.resolve_view(&view);
+				collection
+					.get_genre(&index.dictionary, genre_key.clone())
+					.or_else(|| index.collection.get_genre(&index.dictionary, genre_key))
 					.ok_or_else(|| Error::GenreNotFound)
 			}
 		})
@@ -166,7 +198,9 @@ impl Manager {
 			let index_manager = self.clone();
 			move || {
 				let index = index_manager.index.read().unwrap();
-				index.collection.get_albums(&index.dictionary)
+				let view = index.get_view(&index_manager.hidden);
+				let (collection, _) = index.resolve_view(&view);
+				collection.get_albums(&index.dictionary)
 			}
 		})
 		.await
@@ -178,9 +212,11 @@ impl Manager {
 			let index_manager = self.clone();
 			move || {
 				let index = index_manager.index.read().unwrap();
-				index
+				let view = index.get_view(&index_manager.hidden);
+				let (collection, lists) = index.resolve_view(&view);
+				lists
 					.long_albums
-					.get_or_init(|| index.collection.get_long_albums(&index.dictionary))
+					.get_or_init(|| collection.get_long_albums(&index.dictionary))
 					.clone()
 			}
 		})
@@ -193,9 +229,11 @@ impl Manager {
 			let index_manager = self.clone();
 			move || {
 				let index = index_manager.index.read().unwrap();
-				index
+				let view = index.get_view(&index_manager.hidden);
+				let (collection, lists) = index.resolve_view(&view);
+				lists
 					.mixes
-					.get_or_init(|| index.collection.get_mixes(&index.dictionary))
+					.get_or_init(|| collection.get_mixes(&index.dictionary))
 					.clone()
 			}
 		})
@@ -208,9 +246,11 @@ impl Manager {
 			let index_manager = self.clone();
 			move || {
 				let index = index_manager.index.read().unwrap();
-				index
+				let view = index.get_view(&index_manager.hidden);
+				let (collection, lists) = index.resolve_view(&view);
+				lists
 					.album_genres
-					.get_or_init(|| index.collection.get_album_genres(&index.dictionary))
+					.get_or_init(|| collection.get_album_genres(&index.dictionary))
 					.clone()
 			}
 		})
@@ -223,7 +263,9 @@ impl Manager {
 			let index_manager = self.clone();
 			move || {
 				let index = index_manager.index.read().unwrap();
-				index.collection.get_artists(&index.dictionary)
+				let view = index.get_view(&index_manager.hidden);
+				let (collection, _) = index.resolve_view(&view);
+				collection.get_artists(&index.dictionary)
 			}
 		})
 		.await
@@ -240,9 +282,11 @@ impl Manager {
 					.get(name)
 					.ok_or_else(|| Error::ArtistNotFound)?;
 				let artist_key = ArtistKey(name);
-				index
-					.collection
-					.get_artist(&index.dictionary, artist_key)
+				let view = index.get_view(&index_manager.hidden);
+				let (collection, _) = index.resolve_view(&view);
+				collection
+					.get_artist(&index.dictionary, artist_key.clone())
+					.or_else(|| index.collection.get_artist(&index.dictionary, artist_key))
 					.ok_or_else(|| Error::ArtistNotFound)
 			}
 		})
@@ -267,9 +311,11 @@ impl Manager {
 						.collect(),
 					name,
 				};
-				index
-					.collection
-					.get_album(&index.dictionary, album_key)
+				let view = index.get_view(&index_manager.hidden);
+				let (collection, _) = index.resolve_view(&view);
+				collection
+					.get_album(&index.dictionary, album_key.clone())
+					.or_else(|| index.collection.get_album(&index.dictionary, album_key))
 					.ok_or_else(|| Error::AlbumNotFound)
 			}
 		})
@@ -287,9 +333,9 @@ impl Manager {
 			let index_manager = self.clone();
 			move || {
 				let index = index_manager.index.read().unwrap();
-				Ok(index
-					.collection
-					.get_random_albums(&index.dictionary, seed, offset, count))
+				let view = index.get_view(&index_manager.hidden);
+				let (collection, _) = index.resolve_view(&view);
+				Ok(collection.get_random_albums(&index.dictionary, seed, offset, count))
 			}
 		})
 		.await
@@ -305,9 +351,9 @@ impl Manager {
 			let index_manager = self.clone();
 			move || {
 				let index = index_manager.index.read().unwrap();
-				Ok(index
-					.collection
-					.get_recent_albums(&index.dictionary, offset, count))
+				let view = index.get_view(&index_manager.hidden);
+				let (collection, _) = index.resolve_view(&view);
+				Ok(collection.get_recent_albums(&index.dictionary, offset, count))
 			}
 		})
 		.await
@@ -341,9 +387,12 @@ impl Manager {
 			let index_manager = self.clone();
 			move || {
 				let index = index_manager.index.read().unwrap();
-				index
-					.search
-					.find_songs(&index.collection, &index.dictionary, &query)
+				let mut paths =
+					index
+						.search
+						.find_songs(&index.collection, &index.dictionary, &query)?;
+				paths.retain(|p| !is_in_collections(p, &index_manager.hidden));
+				Ok(paths)
 			}
 		})
 		.await
@@ -357,15 +406,66 @@ pub struct Index {
 	pub browser: browser::Browser,
 	pub collection: collection::Collection,
 	pub search: search::Search,
-	/// Worked out when first needed, and again after the collection changes
 	#[serde(skip)]
+	lists: Lists,
+	/// By the names of the hidden collections
+	#[serde(skip)]
+	views: Mutex<HashMap<BTreeSet<String>, Arc<View>>>,
+}
+
+/// Worked out when first needed, and again after the collection changes
+#[derive(Default)]
+struct Lists {
 	long_albums: OnceLock<Vec<AlbumHeader>>,
-	/// Same as above
-	#[serde(skip)]
 	mixes: OnceLock<Mixes>,
-	/// Same as above
-	#[serde(skip)]
 	album_genres: OnceLock<Vec<AlbumGenres>>,
+}
+
+/// What is left without the hidden collections
+struct View {
+	collection: collection::Collection,
+	lists: Lists,
+}
+
+/// Mount directories are at the root of virtual paths
+fn is_in_collections(virtual_path: &Path, names: &BTreeSet<String>) -> bool {
+	!names.is_empty()
+		&& virtual_path
+			.components()
+			.next()
+			.and_then(|c| c.as_os_str().to_str())
+			.is_some_and(|name| names.contains(name))
+}
+
+impl Index {
+	fn get_view(&self, hidden: &BTreeSet<String>) -> Option<Arc<View>> {
+		if hidden.is_empty() {
+			return None;
+		}
+		let mut views = self.views.lock().unwrap();
+		if let Some(view) = views.get(hidden) {
+			return Some(view.clone());
+		}
+		if views.len() >= MAX_VIEWS {
+			views.clear();
+		}
+		let view = Arc::new(View {
+			collection: self.collection.without(&self.dictionary, hidden),
+			lists: Lists::default(),
+		});
+		views.insert(hidden.clone(), view.clone());
+		Some(view)
+	}
+
+	fn resolve_view<'a>(
+		&'a self,
+		view: &'a Option<Arc<View>>,
+	) -> (&'a collection::Collection, &'a Lists) {
+		match view {
+			Some(view) => (&view.collection, &view.lists),
+			None => (&self.collection, &self.lists),
+		}
+	}
 }
 
 #[derive(Default, Clone)]
@@ -397,9 +497,8 @@ impl Builder {
 			browser: self.browser_builder.build(),
 			collection: self.collection_builder.build(),
 			search: self.search_builder.build(),
-			long_albums: OnceLock::new(),
-			mixes: OnceLock::new(),
-			album_genres: OnceLock::new(),
+			lists: Lists::default(),
+			views: Mutex::default(),
 		}
 	}
 }

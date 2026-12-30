@@ -30,6 +30,7 @@ use crate::{
 };
 
 use super::auth::{AdminRights, Auth};
+use super::visible::Visible;
 
 pub fn router() -> OpenApiRouter<App> {
 	OpenApiRouter::new()
@@ -38,6 +39,7 @@ pub fn router() -> OpenApiRouter<App> {
 		.routes(routes!(get_initial_setup))
 		.routes(routes!(get_settings, put_settings))
 		.routes(routes!(get_mount_dirs, put_mount_dirs))
+		.routes(routes!(get_collections))
 		.routes(routes!(post_trigger_index))
 		.routes(routes!(get_index_status))
 		// User management
@@ -244,6 +246,27 @@ async fn put_mount_dirs(
 		new_mount_dirs.iter().cloned().map(|m| m.into()).collect();
 	config_manager.set_mounts(new_mount_dirs).await?;
 	Ok(())
+}
+
+#[utoipa::path(
+	get,
+	path = "/collections",
+	tag = "Collection",
+	description = "Lists the names of the directories Polaris indexes music from. Requests for music can leave some of them out by listing their names in an `X-Hidden-Collections` header, as a JSON array.",
+	security(
+		("auth_token" = []),
+		("auth_query_param" = []),
+	),
+	responses(
+		(status = 200, body = Vec<String>),
+	),
+)]
+async fn get_collections(
+	_auth: Auth,
+	State(config_manager): State<config::Manager>,
+) -> Json<Vec<String>> {
+	let mounts = config_manager.get_mounts().await;
+	Json(mounts.into_iter().map(|m| m.name).collect())
 }
 
 #[utoipa::path(
@@ -550,7 +573,7 @@ async fn make_song_list(paths: Vec<PathBuf>, index_manager: &index::Manager) -> 
 async fn get_browse_root(
 	_auth: Auth,
 	_api_version: APIMajorVersion,
-	State(index_manager): State<index::Manager>,
+	Visible(index_manager): Visible,
 ) -> Result<Json<Vec<dto::BrowserEntry>>, APIError> {
 	let entries = index_manager
 		.browse(PathBuf::new())
@@ -581,7 +604,7 @@ async fn get_browse_root(
 async fn get_browse(
 	_auth: Auth,
 	_api_version: APIMajorVersion,
-	State(index_manager): State<index::Manager>,
+	Visible(index_manager): Visible,
 	Path(path): Path<PathBuf>,
 ) -> Result<Json<Vec<dto::BrowserEntry>>, APIError> {
 	let entries = index_manager
@@ -612,7 +635,7 @@ async fn get_browse(
 async fn get_flatten_root(
 	_auth: Auth,
 	_api_version: APIMajorVersion,
-	State(index_manager): State<index::Manager>,
+	Visible(index_manager): Visible,
 ) -> Result<Json<dto::SongList>, APIError> {
 	let paths = index_manager.flatten(PathBuf::new()).await?;
 	Ok(Json(make_song_list(paths, &index_manager).await))
@@ -638,7 +661,7 @@ async fn get_flatten_root(
 async fn get_flatten(
 	_auth: Auth,
 	_api_version: APIMajorVersion,
-	State(index_manager): State<index::Manager>,
+	Visible(index_manager): Visible,
 	Path(path): Path<PathBuf>,
 ) -> Result<Json<dto::SongList>, APIError> {
 	let paths = index_manager.flatten(path).await?;
@@ -660,7 +683,7 @@ async fn get_flatten(
 )]
 async fn get_albums(
 	_auth: Auth,
-	State(index_manager): State<index::Manager>,
+	Visible(index_manager): Visible,
 ) -> Result<Json<Vec<dto::AlbumHeader>>, APIError> {
 	let albums = index_manager
 		.get_albums()
@@ -686,7 +709,7 @@ async fn get_albums(
 )]
 async fn get_long_albums(
 	_auth: Auth,
-	State(index_manager): State<index::Manager>,
+	Visible(index_manager): Visible,
 ) -> Result<Json<Vec<dto::AlbumHeader>>, APIError> {
 	let albums = index_manager
 		.get_long_albums()
@@ -712,7 +735,7 @@ async fn get_long_albums(
 )]
 async fn get_mixes(
 	_auth: Auth,
-	State(index_manager): State<index::Manager>,
+	Visible(index_manager): Visible,
 ) -> Result<Json<dto::Mixes>, APIError> {
 	let mixes = index_manager.get_mixes().await;
 	Ok(Json(dto::Mixes {
@@ -736,7 +759,7 @@ async fn get_mixes(
 )]
 async fn get_album_genres(
 	_auth: Auth,
-	State(index_manager): State<index::Manager>,
+	Visible(index_manager): Visible,
 ) -> Result<Json<Vec<dto::AlbumGenres>>, APIError> {
 	let albums = index_manager
 		.get_album_genres()
@@ -762,7 +785,7 @@ async fn get_album_genres(
 )]
 async fn get_artists(
 	_auth: Auth,
-	State(index_manager): State<index::Manager>,
+	Visible(index_manager): Visible,
 ) -> Result<Json<Vec<dto::ArtistHeader>>, APIError> {
 	let artists = index_manager
 		.get_artists()
@@ -789,7 +812,7 @@ async fn get_artists(
 )]
 async fn get_artist(
 	_auth: Auth,
-	State(index_manager): State<index::Manager>,
+	Visible(index_manager): Visible,
 	Path(name): Path<String>,
 ) -> Result<Json<dto::Artist>, APIError> {
 	let artist = index_manager.get_artist(name).await?.into();
@@ -815,7 +838,7 @@ async fn get_artist(
 )]
 async fn get_album(
 	_auth: Auth,
-	State(index_manager): State<index::Manager>,
+	Visible(index_manager): Visible,
 	Path((name, artists)): Path<(String, String)>,
 ) -> Result<Json<dto::Album>, APIError> {
 	let artists = artists
@@ -842,7 +865,7 @@ async fn get_album(
 )]
 async fn get_songs(
 	_auth: Auth,
-	State(index_manager): State<index::Manager>,
+	Visible(index_manager): Visible,
 	songs: Json<dto::GetSongsBulkInput>,
 ) -> Result<Json<dto::GetSongsBulkOutput>, APIError> {
 	let results = index_manager.get_songs(songs.0.paths.clone()).await;
@@ -874,7 +897,7 @@ async fn get_songs(
 )]
 async fn get_song_tags(
 	_auth: Auth,
-	State(index_manager): State<index::Manager>,
+	Visible(index_manager): Visible,
 	songs: Json<dto::GetSongsBulkInput>,
 ) -> Result<Json<Vec<dto::SongTags>>, APIError> {
 	let songs = index_manager.get_songs(songs.0.paths).await;
@@ -918,7 +941,7 @@ async fn get_song_tags(
 async fn get_random_albums(
 	_auth: Auth,
 	_api_version: APIMajorVersion,
-	State(index_manager): State<index::Manager>,
+	Visible(index_manager): Visible,
 	Query(options): Query<dto::GetRandomAlbumsParameters>,
 ) -> Result<Json<Vec<dto::AlbumHeader>>, APIError> {
 	let offset = options.offset.unwrap_or(0);
@@ -952,7 +975,7 @@ async fn get_random_albums(
 async fn get_recent_albums(
 	_auth: Auth,
 	_api_version: APIMajorVersion,
-	State(index_manager): State<index::Manager>,
+	Visible(index_manager): Visible,
 	Query(options): Query<dto::GetRecentAlbumsParameters>,
 ) -> Result<Json<Vec<dto::AlbumHeader>>, APIError> {
 	let offset = options.offset.unwrap_or(0);
@@ -981,7 +1004,7 @@ async fn get_recent_albums(
 )]
 async fn get_genres(
 	_auth: Auth,
-	State(index_manager): State<index::Manager>,
+	Visible(index_manager): Visible,
 ) -> Result<Json<Vec<dto::GenreHeader>>, APIError> {
 	let genres = index_manager
 		.get_genres()
@@ -1008,7 +1031,7 @@ async fn get_genres(
 )]
 async fn get_genre(
 	_auth: Auth,
-	State(index_manager): State<index::Manager>,
+	Visible(index_manager): Visible,
 	Path(name): Path<String>,
 ) -> Result<Json<dto::Genre>, APIError> {
 	let genre = index_manager.get_genre(name).await?.into();
@@ -1031,7 +1054,7 @@ async fn get_genre(
 )]
 async fn get_genre_albums(
 	_auth: Auth,
-	State(index_manager): State<index::Manager>,
+	Visible(index_manager): Visible,
 	Path(name): Path<String>,
 ) -> Result<Json<Vec<dto::AlbumHeader>>, APIError> {
 	let albums = index_manager
@@ -1060,7 +1083,7 @@ async fn get_genre_albums(
 )]
 async fn get_genre_artists(
 	_auth: Auth,
-	State(index_manager): State<index::Manager>,
+	Visible(index_manager): Visible,
 	Path(name): Path<String>,
 ) -> Result<Json<Vec<dto::ArtistHeader>>, APIError> {
 	let artists = index_manager
@@ -1089,7 +1112,7 @@ async fn get_genre_artists(
 )]
 async fn get_genre_songs(
 	_auth: Auth,
-	State(index_manager): State<index::Manager>,
+	Visible(index_manager): Visible,
 	Path(name): Path<String>,
 ) -> Result<Json<dto::SongList>, APIError> {
 	let songs = index_manager.get_genre(name).await?.songs;
@@ -1124,7 +1147,7 @@ async fn get_genre_songs(
 async fn get_search(
 	_auth: Auth,
 	_api_version: APIMajorVersion,
-	State(index_manager): State<index::Manager>,
+	Visible(index_manager): Visible,
 	Path(query): Path<String>,
 ) -> Result<Json<dto::SongList>, APIError> {
 	let paths = index_manager.search(query).await?;
