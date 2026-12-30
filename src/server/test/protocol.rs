@@ -206,6 +206,15 @@ pub fn random<VERSION: ProtocolVersion>() -> Request<()> {
 		.unwrap()
 }
 
+pub fn long_albums<VERSION: ProtocolVersion>() -> Request<()> {
+	Request::builder()
+		.header("Accept-Version", VERSION::header_value())
+		.method(Method::GET)
+		.uri("/api/albums/long")
+		.body(())
+		.unwrap()
+}
+
 pub fn recent<VERSION: ProtocolVersion>() -> Request<()> {
 	Request::builder()
 		.header("Accept-Version", VERSION::header_value())

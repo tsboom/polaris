@@ -99,6 +99,30 @@ async fn recent_with_trailing_slash() {
 }
 
 #[tokio::test]
+async fn long_albums_requires_auth() {
+	let mut service = ServiceType::new(&test_name!()).await;
+	let request = protocol::long_albums::<V8>();
+	let response = service.fetch(&request).await;
+	assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn long_albums_leaves_out_short_albums() {
+	let mut service = ServiceType::new(&test_name!()).await;
+	service.complete_initial_setup().await;
+	service.login_admin().await;
+	service.index().await;
+	service.login().await;
+
+	let request = protocol::long_albums::<V8>();
+	let response = service
+		.fetch_json::<_, Vec<dto::AlbumHeader>>(&request)
+		.await;
+	assert_eq!(response.status(), StatusCode::OK);
+	assert!(response.body().is_empty());
+}
+
+#[tokio::test]
 async fn genres_requires_auth() {
 	let mut service = ServiceType::new(&test_name!()).await;
 	let request = protocol::genres::<V8>();

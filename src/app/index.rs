@@ -1,6 +1,6 @@
 use std::{
 	path::{Path, PathBuf},
-	sync::{Arc, RwLock},
+	sync::{Arc, OnceLock, RwLock},
 };
 
 use log::{error, info};
@@ -12,6 +12,7 @@ use crate::app::{scanner, Error};
 mod browser;
 mod collection;
 mod dictionary;
+mod long_albums;
 mod query;
 mod search;
 mod storage;
@@ -170,6 +171,21 @@ impl Manager {
 		.unwrap()
 	}
 
+	pub async fn get_long_albums(&self) -> Vec<AlbumHeader> {
+		spawn_blocking({
+			let index_manager = self.clone();
+			move || {
+				let index = index_manager.index.read().unwrap();
+				index
+					.long_albums
+					.get_or_init(|| index.collection.get_long_albums(&index.dictionary))
+					.clone()
+			}
+		})
+		.await
+		.unwrap()
+	}
+
 	pub async fn get_artists(&self) -> Vec<ArtistHeader> {
 		spawn_blocking({
 			let index_manager = self.clone();
@@ -309,6 +325,9 @@ pub struct Index {
 	pub browser: browser::Browser,
 	pub collection: collection::Collection,
 	pub search: search::Search,
+	/// Worked out when first needed, and again after the collection changes
+	#[serde(skip)]
+	long_albums: OnceLock<Vec<AlbumHeader>>,
 }
 
 #[derive(Default, Clone)]
@@ -340,6 +359,7 @@ impl Builder {
 			browser: self.browser_builder.build(),
 			collection: self.collection_builder.build(),
 			search: self.search_builder.build(),
+			long_albums: OnceLock::new(),
 		}
 	}
 }

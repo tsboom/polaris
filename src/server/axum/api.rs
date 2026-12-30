@@ -49,6 +49,7 @@ pub fn router() -> OpenApiRouter<App> {
 		.routes(routes!(get_flatten))
 		// Semantic
 		.routes(routes!(get_albums))
+		.routes(routes!(get_long_albums))
 		.routes(routes!(get_recent_albums))
 		.routes(routes!(get_random_albums))
 		.routes(routes!(get_artists))
@@ -568,6 +569,32 @@ async fn get_albums(
 ) -> Result<Json<Vec<dto::AlbumHeader>>, APIError> {
 	let albums = index_manager
 		.get_albums()
+		.await
+		.into_iter()
+		.map(|a| a.into())
+		.collect();
+	Ok(Json(albums))
+}
+
+#[utoipa::path(
+	get,
+	path = "/albums/long",
+	tag = "Collection",
+	description = "Lists albums with more than four different songs that last over half an hour. Remixes and other versions of a song do not count as different songs.",
+	security(
+		("auth_token" = []),
+		("auth_query_param" = []),
+	),
+	responses(
+		(status = 200, body = Vec<dto::AlbumHeader>),
+	)
+)]
+async fn get_long_albums(
+	_auth: Auth,
+	State(index_manager): State<index::Manager>,
+) -> Result<Json<Vec<dto::AlbumHeader>>, APIError> {
+	let albums = index_manager
+		.get_long_albums()
 		.await
 		.into_iter()
 		.map(|a| a.into())

@@ -15,7 +15,7 @@ use unicase::UniCase;
 use crate::app::index::dictionary::Dictionary;
 use crate::app::index::storage::{self, AlbumKey, ArtistKey, GenreKey, SongKey};
 
-use super::{dictionary, storage::fetch_song};
+use super::{dictionary, long_albums::is_long_album, storage::fetch_song};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct GenreHeader {
@@ -48,7 +48,7 @@ pub struct Artist {
 	pub albums: Vec<Album>,
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AlbumHeader {
 	pub name: String,
 	pub artwork: Option<PathBuf>,
@@ -94,9 +94,32 @@ pub struct Collection {
 
 impl Collection {
 	pub fn get_albums(&self, dictionary: &Dictionary) -> Vec<AlbumHeader> {
+		self.list_albums(dictionary, |_| true)
+	}
+
+	/// Leaves out singles, EPs and other short releases
+	pub fn get_long_albums(&self, dictionary: &Dictionary) -> Vec<AlbumHeader> {
+		self.list_albums(dictionary, |album| {
+			is_long_album(album.songs.iter().filter_map(|key| {
+				let song = self.songs.get(key)?;
+				let title = match song.title.map(|t| dictionary.resolve(&t)) {
+					Some(title) if !title.is_empty() => title,
+					_ => dictionary.resolve(&song.virtual_path.0),
+				};
+				Some((title.to_owned(), song.duration.unwrap_or(0)))
+			}))
+		})
+	}
+
+	fn list_albums(
+		&self,
+		dictionary: &Dictionary,
+		filter: impl Fn(&storage::Album) -> bool,
+	) -> Vec<AlbumHeader> {
 		let mut albums = self
 			.albums
 			.values()
+			.filter(|a| filter(a))
 			.map(|a| make_album_header(a, dictionary))
 			.collect::<Vec<_>>();
 		let collator = dictionary::make_collator();
