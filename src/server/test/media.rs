@@ -221,6 +221,8 @@ async fn thumbnail_golden_path() {
 	let request = protocol::thumbnail(&path, size, pad);
 	let response = service.fetch_bytes(&request).await;
 	assert_eq!(response.status(), StatusCode::OK);
+	let caching = response.headers().get(http::header::CACHE_CONTROL).unwrap();
+	assert!(caching.to_str().unwrap().contains("max-age"));
 }
 
 #[tokio::test]

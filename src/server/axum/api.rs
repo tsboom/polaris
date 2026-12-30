@@ -1347,5 +1347,7 @@ async fn get_thumbnail(
 	};
 
 	let range = range.map(|TypedHeader(r)| r);
-	Ok(Ranged::new(range, body))
+	// Browsers show the image they have right away. After a day, they also look for a new one in the background.
+	let caching = "private, max-age=86400, stale-while-revalidate=2592000";
+	Ok(([(header::CACHE_CONTROL, caching)], Ranged::new(range, body)))
 }
