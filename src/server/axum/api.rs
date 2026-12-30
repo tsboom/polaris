@@ -58,6 +58,7 @@ pub fn router() -> OpenApiRouter<App> {
 		.routes(routes!(get_flatten))
 		// Semantic
 		.routes(routes!(get_albums))
+		.routes(routes!(get_num_albums))
 		.routes(routes!(get_long_albums))
 		.routes(routes!(get_mixes))
 		.routes(routes!(get_album_genres))
@@ -696,6 +697,23 @@ async fn get_albums(
 
 #[utoipa::path(
 	get,
+	path = "/albums/count",
+	tag = "Collection",
+	description = "Returns the number of albums in the music collection.",
+	security(
+		("auth_token" = []),
+		("auth_query_param" = []),
+	),
+	responses(
+		(status = 200, body = usize),
+	)
+)]
+async fn get_num_albums(_auth: Auth, Visible(index_manager): Visible) -> Json<usize> {
+	Json(index_manager.get_num_albums().await)
+}
+
+#[utoipa::path(
+	get,
 	path = "/albums/long",
 	tag = "Collection",
 	description = "Lists albums with more than four different songs that last over half an hour. Remixes and other versions of a song do not count as different songs.",
@@ -748,7 +766,7 @@ async fn get_mixes(
 	get,
 	path = "/albums/genres",
 	tag = "Collection",
-	description = "Lists all albums in the music collection with the genres of their songs, in no particular order.",
+	description = "Lists all albums in the music collection with the genres and performers of their songs, in no particular order.",
 	security(
 		("auth_token" = []),
 		("auth_query_param" = []),

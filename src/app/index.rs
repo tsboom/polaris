@@ -10,6 +10,7 @@ use tokio::task::spawn_blocking;
 
 use crate::app::{scanner, Error};
 
+mod album_groups;
 mod browser;
 mod collection;
 mod dictionary;
@@ -201,6 +202,20 @@ impl Manager {
 				let view = index.get_view(&index_manager.hidden);
 				let (collection, _) = index.resolve_view(&view);
 				collection.get_albums(&index.dictionary)
+			}
+		})
+		.await
+		.unwrap()
+	}
+
+	pub async fn get_num_albums(&self) -> usize {
+		spawn_blocking({
+			let index_manager = self.clone();
+			move || {
+				let index = index_manager.index.read().unwrap();
+				let view = index.get_view(&index_manager.hidden);
+				let (collection, _) = index.resolve_view(&view);
+				collection.num_albums()
 			}
 		})
 		.await
@@ -492,10 +507,12 @@ impl Builder {
 	}
 
 	pub fn build(self) -> Index {
+		let dictionary = self.dictionary_builder.build();
+		let collection = self.collection_builder.build(&dictionary);
 		Index {
-			dictionary: self.dictionary_builder.build(),
+			dictionary,
 			browser: self.browser_builder.build(),
-			collection: self.collection_builder.build(),
+			collection,
 			search: self.search_builder.build(),
 			lists: Lists::default(),
 			views: Mutex::default(),

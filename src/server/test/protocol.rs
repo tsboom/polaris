@@ -252,6 +252,15 @@ pub fn long_albums<VERSION: ProtocolVersion>() -> Request<()> {
 		.unwrap()
 }
 
+pub fn num_albums<VERSION: ProtocolVersion>() -> Request<()> {
+	Request::builder()
+		.header("Accept-Version", VERSION::header_value())
+		.method(Method::GET)
+		.uri("/api/albums/count")
+		.body(())
+		.unwrap()
+}
+
 pub fn album_genres<VERSION: ProtocolVersion>() -> Request<()> {
 	Request::builder()
 		.header("Accept-Version", VERSION::header_value())

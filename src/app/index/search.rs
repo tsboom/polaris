@@ -362,10 +362,11 @@ mod test {
 			search_builder.add_song(&song, &storage_song);
 		}
 
+		let dictionary = dictionary_builder.build();
 		Context {
-			collection: collection_builder.build(),
+			collection: collection_builder.build(&dictionary),
 			search: search_builder.build(),
-			dictionary: dictionary_builder.build(),
+			dictionary,
 		}
 	}
 

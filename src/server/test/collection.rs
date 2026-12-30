@@ -148,6 +148,23 @@ async fn mixes_leaves_out_short_songs() {
 }
 
 #[tokio::test]
+async fn num_albums_golden_path() {
+	let mut service = ServiceType::new(&test_name!()).await;
+	let request = protocol::num_albums::<V8>();
+	let response = service.fetch(&request).await;
+	assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+	service.complete_initial_setup().await;
+	service.login_admin().await;
+	service.index().await;
+	service.login().await;
+
+	let response = service.fetch_json::<_, usize>(&request).await;
+	assert_eq!(response.status(), StatusCode::OK);
+	assert_eq!(*response.body(), 3);
+}
+
+#[tokio::test]
 async fn album_genres_golden_path() {
 	let mut service = ServiceType::new(&test_name!()).await;
 	let request = protocol::album_genres::<V8>();

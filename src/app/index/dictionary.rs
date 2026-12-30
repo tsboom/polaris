@@ -9,6 +9,8 @@ use lasso2::{Rodeo, RodeoReader, Spur};
 use rayon::slice::ParallelSliceMut;
 use serde::{Deserialize, Serialize};
 
+pub const VARIOUS_ARTISTS: &str = "Various Artists";
+
 pub fn sanitize(s: &str) -> String {
 	// TODO merge inconsistent diacritic usage
 	let mut cleaned = s.to_owned();
@@ -87,7 +89,10 @@ pub struct Builder {
 }
 
 impl Builder {
-	pub fn build(self) -> Dictionary {
+	pub fn build(mut self) -> Dictionary {
+		// Albums may be attributed to this, even when it isn't in the tags of any song
+		self.get_or_intern_canon(VARIOUS_ARTISTS);
+
 		let mut sorted_spurs = self.strings.iter().collect::<Vec<_>>();
 		// TODO this is too slow!
 		sorted_spurs.par_sort_unstable_by(|(_, a), (_, b)| {

@@ -679,6 +679,10 @@ pub struct AlbumGenres {
 	pub header: AlbumHeader,
 	#[schema(examples(json!(["Jazz", "Soul"])))]
 	pub genres: Vec<String>,
+	/// Artists of all songs in the album
+	#[serde(default)]
+	#[schema(examples(json!(["Shirley Music", "Chris Solo"])))]
+	pub performers: Vec<String>,
 }
 
 impl From<index::AlbumGenres> for AlbumGenres {
@@ -686,6 +690,7 @@ impl From<index::AlbumGenres> for AlbumGenres {
 		Self {
 			header: a.header.into(),
 			genres: a.genres,
+			performers: a.performers,
 		}
 	}
 }

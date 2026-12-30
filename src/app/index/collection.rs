@@ -16,6 +16,7 @@ use crate::app::index::dictionary::Dictionary;
 use crate::app::index::storage::{self, AlbumKey, ArtistKey, GenreKey, SongKey};
 
 use super::{
+	album_groups::{group_albums, is_various_artists},
 	dictionary, is_in_collections, long_albums::is_long_album, storage::fetch_song,
 };
 
@@ -73,6 +74,8 @@ pub struct Mixes {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AlbumGenres {
 	pub header: AlbumHeader,
+	/// Everyone who performs on the album
+	pub performers: Vec<String>,
 	pub genres: Vec<String>,
 }
 
@@ -121,7 +124,7 @@ impl Collection {
 				builder.add_song(song);
 			}
 		}
-		builder.build()
+		builder.build(dictionary)
 	}
 
 	pub fn get_albums(&self, dictionary: &Dictionary) -> Vec<AlbumHeader> {
@@ -214,8 +217,16 @@ impl Collection {
 					.flat_map(|song| song.genres.iter())
 					.map(|genre| dictionary.resolve(genre).to_owned())
 					.collect::<BTreeSet<_>>();
+				let performers = album
+					.songs
+					.iter()
+					.filter_map(|key| self.songs.get(key))
+					.flat_map(|song| song.artists.iter().chain(song.album_artists.iter()))
+					.map(|artist| dictionary.resolve(&artist.0).to_owned())
+					.collect::<BTreeSet<_>>();
 				AlbumGenres {
 					header: make_album_header(album, dictionary),
+					performers: performers.into_iter().collect(),
 					genres: genres.into_iter().collect(),
 				}
 			})
@@ -239,11 +250,10 @@ impl Collection {
 	}
 
 	pub fn get_artists(&self, dictionary: &Dictionary) -> Vec<ArtistHeader> {
-		let exceptions = [dictionary.get("Various Artists"), dictionary.get("VA")];
 		let mut artists = self
 			.artists
 			.values()
-			.filter(|a| !exceptions.contains(&Some(a.name)))
+			.filter(|a| !is_various_artists(dictionary.resolve(&a.name)))
 			.map(|a| make_artist_header(a, dictionary))
 			.collect::<Vec<_>>();
 		let collator = dictionary::make_collator();
@@ -271,8 +281,22 @@ impl Collection {
 		})
 	}
 
+	/// Albums can also be found by the artists in the tags of any of their songs
+	fn find_album(&self, key: &AlbumKey) -> Option<&storage::Album> {
+		self.albums.get(key).or_else(|| {
+			self.albums.values().find(|album| {
+				album.name == key.name
+					&& album
+						.songs
+						.iter()
+						.filter_map(|s| self.songs.get(s))
+						.any(|song| song.album_key().as_ref() == Some(key))
+			})
+		})
+	}
+
 	pub fn get_album(&self, dictionary: &Dictionary, album_key: AlbumKey) -> Option<Album> {
-		self.albums.get(&album_key).map(|a| {
+		self.find_album(&album_key).map(|a| {
 			let mut songs = a
 				.songs
 				.iter()
@@ -397,6 +421,10 @@ impl Collection {
 		})
 	}
 
+	pub fn num_albums(&self) -> usize {
+		self.albums.len()
+	}
+
 	pub fn num_songs(&self) -> usize {
 		self.songs.len()
 	}
@@ -506,24 +534,27 @@ pub struct Builder {
 	artists: HashMap<ArtistKey, storage::Artist>,
 	albums: HashMap<AlbumKey, storage::Album>,
 	genres: HashMap<GenreKey, storage::Genre>,
-	songs: HashMap<SongKey, storage::Song>,
+	songs: Vec<storage::Song>,
 }
 
 impl Builder {
 	pub fn add_song(&mut self, song: &storage::Song) {
-		self.add_song_to_album(song);
-		self.add_song_to_artists(song);
-		self.add_song_to_genres(song);
-
-		self.songs.insert(
-			SongKey {
-				virtual_path: song.virtual_path,
-			},
-			song.clone(),
-		);
+		self.songs.push(song.clone());
 	}
 
-	pub fn build(self) -> Collection {
+	pub fn build(mut self, dictionary: &Dictionary) -> Collection {
+		// Always in the same order, as the first songs of an album decide its cover and year
+		let mut songs = std::mem::take(&mut self.songs);
+		songs.sort_by_key(|song| dictionary.resolve(&song.virtual_path.0));
+
+		let albums = group_albums(&songs, dictionary);
+		for song in &songs {
+			let album_key = song.album_key().and_then(|key| albums.get(&key).cloned());
+			self.add_song_to_album(song, album_key.as_ref());
+			self.add_song_to_artists(song, album_key.as_ref());
+			self.add_song_to_genres(song, album_key.as_ref());
+		}
+
 		let mut recent_albums = self.albums.keys().cloned().collect::<Vec<_>>();
 		recent_albums.sort_by_key(|a| {
 			self.albums
@@ -536,19 +567,25 @@ impl Builder {
 			artists: self.artists,
 			albums: self.albums,
 			genres: self.genres,
-			songs: self.songs,
+			songs: songs
+				.into_iter()
+				.map(|song| {
+					let key = SongKey {
+						virtual_path: song.virtual_path,
+					};
+					(key, song)
+				})
+				.collect(),
 			recent_albums,
 		}
 	}
 
-	fn add_song_to_artists(&mut self, song: &storage::Song) {
-		let album_key = song.album_key();
-
+	fn add_song_to_artists(&mut self, song: &storage::Song, album_key: Option<&AlbumKey>) {
 		let mut all_artists = TinyVec::<[ArtistKey; 8]>::new();
 
 		for artist_key in &song.album_artists {
 			all_artists.push(*artist_key);
-			if let Some(album_key) = &album_key {
+			if let Some(album_key) = album_key {
 				let artist = self.get_or_create_artist(*artist_key);
 				artist.albums_as_performer.insert(album_key.clone());
 			}
@@ -556,7 +593,7 @@ impl Builder {
 
 		for artist_key in &song.composers {
 			all_artists.push(*artist_key);
-			if let Some(album_key) = &album_key {
+			if let Some(album_key) = album_key {
 				let artist = self.get_or_create_artist(*artist_key);
 				artist.albums_as_composer.insert(album_key.clone());
 			}
@@ -564,7 +601,7 @@ impl Builder {
 
 		for artist_key in &song.lyricists {
 			all_artists.push(*artist_key);
-			if let Some(album_key) = &album_key {
+			if let Some(album_key) = album_key {
 				let artist = self.get_or_create_artist(*artist_key);
 				artist.albums_as_lyricist.insert(album_key.clone());
 			}
@@ -572,7 +609,7 @@ impl Builder {
 
 		for artist_key in &song.artists {
 			all_artists.push(*artist_key);
-			if let Some(album_key) = &album_key {
+			if let Some(album_key) = album_key {
 				let artist = self.get_or_create_artist(*artist_key);
 				if song.album_artists.is_empty() {
 					artist.albums_as_performer.insert(album_key.clone());
@@ -591,7 +628,7 @@ impl Builder {
 		for artist_key in unique_artists {
 			let artist = self.get_or_create_artist(*artist_key);
 			artist.num_songs += 1;
-			if let Some(album_key) = &album_key {
+			if let Some(album_key) = album_key {
 				artist.all_albums.insert(album_key.clone());
 			}
 			for genre in &song.genres {
@@ -620,14 +657,14 @@ impl Builder {
 			.borrow_mut()
 	}
 
-	fn add_song_to_album(&mut self, song: &storage::Song) {
-		let Some(album_key) = song.album_key() else {
+	fn add_song_to_album(&mut self, song: &storage::Song, album_key: Option<&AlbumKey>) {
+		let Some(album_key) = album_key else {
 			return;
 		};
 
-		let name = album_key.name;
-		let album = self.albums.entry(album_key).or_default().borrow_mut();
-		album.name = name;
+		let album = self.albums.entry(album_key.clone()).or_default();
+		album.name = album_key.name;
+		album.artists = album_key.artists.iter().copied().collect();
 
 		if album.artwork.is_none() {
 			album.artwork = song.artwork;
@@ -639,18 +676,12 @@ impl Builder {
 
 		album.date_added = album.date_added.max(song.date_added);
 
-		if !song.album_artists.is_empty() {
-			album.artists = song.album_artists.clone();
-		} else if !song.artists.is_empty() {
-			album.artists = song.artists.clone();
-		}
-
 		album.songs.insert(SongKey {
 			virtual_path: song.virtual_path,
 		});
 	}
 
-	fn add_song_to_genres(&mut self, song: &storage::Song) {
+	fn add_song_to_genres(&mut self, song: &storage::Song, album_key: Option<&AlbumKey>) {
 		for name in &song.genres {
 			let genre_key = GenreKey(*name);
 			let genre = self.genres.entry(genre_key).or_insert(storage::Genre {
@@ -661,8 +692,8 @@ impl Builder {
 				songs: Vec::new(),
 			});
 
-			if let Some(album_key) = song.album_key() {
-				genre.albums.insert(album_key);
+			if let Some(album_key) = album_key {
+				genre.albums.insert(album_key.clone());
 			}
 
 			for artist_key in &song.album_artists {
@@ -724,8 +755,8 @@ mod test {
 			builder.add_song(&song);
 		}
 
-		let browser = builder.build();
 		let dictionary = dictionary_builder.build();
+		let browser = builder.build(&dictionary);
 
 		(browser, dictionary)
 	}
@@ -840,6 +871,7 @@ mod test {
 		assert_eq!(albums.len(), 1);
 		assert_eq!(albums[0].header.year, Some(1994));
 		assert_eq!(albums[0].genres, vec!["Ambient", "Techno"]);
+		assert_eq!(albums[0].performers, vec!["FSOL"]);
 	}
 
 	#[test]
@@ -1016,6 +1048,147 @@ mod test {
 				"ISDN".to_owned(),
 				"Lifeforms".to_owned()
 			]
+		);
+	}
+
+	fn make_track(
+		path: &str,
+		album: &str,
+		track_number: i64,
+		artist: &str,
+		album_artist: Option<&str>,
+	) -> scanner::Song {
+		scanner::Song {
+			virtual_path: PathBuf::from(path),
+			title: Path::new(path)
+				.file_stem()
+				.map(|s| s.to_string_lossy().into_owned()),
+			album: Some(album.to_owned()),
+			track_number: Some(track_number),
+			artists: vec![artist.to_owned()],
+			album_artists: album_artist.iter().map(|a| a.to_string()).collect(),
+			..Default::default()
+		}
+	}
+
+	fn list_album_artists(songs: Vec<scanner::Song>) -> Vec<Vec<String>> {
+		let (collection, strings) = setup_test(songs);
+		let albums = collection.get_albums(&strings);
+		assert_eq!(collection.num_albums(), albums.len());
+		let mut artists: Vec<_> = albums.into_iter().map(|a| a.artists).collect();
+		artists.sort();
+		artists
+	}
+
+	#[test]
+	fn compilations_are_one_album() {
+		let songs = Vec::from([
+			make_track("Hits/a.mp3", "Hits", 1, "Slam", None),
+			make_track("Hits/b.mp3", "Hits", 2, "Virgo", None),
+			make_track("Hits/c.mp3", "Hits", 3, "Joeski", None),
+			make_track("Hits/d.mp3", "Hits", 1, "Phuture", None),
+			make_track("Copy of Hits/a.mp3", "Hits", 1, "Slam", Some("VA")),
+			make_track("Other/a.mp3", "Hits", 1, "Slam", Some("Slam")),
+		]);
+		let (collection, strings) = setup_test(songs);
+
+		let albums = collection.get_albums(&strings);
+		assert_eq!(albums.len(), 1);
+		assert_eq!(albums[0].artists, ["Various Artists"]);
+
+		let get_key = |artist: &str| ArtistKey(strings.get(artist).unwrap());
+		for artist in ["Virgo", "Various Artists"] {
+			let album = collection.get_album(
+				&strings,
+				AlbumKey {
+					artists: tiny_vec!([ArtistKey; 4] => get_key(artist)),
+					name: strings.get("Hits").unwrap(),
+				},
+			);
+			assert_eq!(album.unwrap().songs.len(), 6);
+		}
+
+		let artist = collection.get_artist(&strings, get_key("Virgo")).unwrap();
+		assert_eq!(artist.header.num_albums_as_performer, 1);
+		assert_eq!(artist.albums.len(), 1);
+		assert_eq!(artist.albums[0].songs.len(), 6);
+
+		let artists = collection.get_artists(&strings);
+		assert_eq!(artists.len(), 4);
+	}
+
+	#[test]
+	fn different_albums_can_share_a_title() {
+		// In their own folders
+		assert_eq!(
+			list_album_artists(Vec::from([
+				make_track("A/a.mp3", "Greatest Hits", 1, "Abba", None),
+				make_track("B/b.mp3", "Greatest Hits", 2, "Blur", None),
+				make_track("C/c.mp3", "Greatest Hits", 3, "Cher", None),
+			])),
+			[["Abba"], ["Blur"], ["Cher"]]
+		);
+		// In a folder with all sorts of music
+		assert_eq!(
+			list_album_artists(Vec::from([
+				make_track("a.mp3", "DJ-Kicks", 1, "Abba", Some("Deetron")),
+				make_track("b.mp3", "DJ-Kicks", 2, "Blur", Some("Forest Swords")),
+				make_track("c.mp3", "DJ-Kicks", 3, "Cher", Some("Kruder")),
+				make_track("d.mp3", "Greatest Hits", 1, "Abba", None),
+				make_track("e.mp3", "Greatest Hits", 2, "Blur", None),
+				make_track("f.mp3", "F", 1, "Fatima", None),
+				make_track("g.mp3", "F", 2, "Fatima", None),
+			])),
+			[
+				["Abba"],
+				["Blur"],
+				["Deetron"],
+				["Fatima"],
+				["Forest Swords"],
+				["Kruder"]
+			]
+		);
+		// In a folder with nothing else
+		assert_eq!(
+			list_album_artists(Vec::from([
+				make_track("a.mp3", "Greatest Hits", 1, "Abba", None),
+				make_track("b.mp3", "Greatest Hits", 1, "Blur", None),
+			])),
+			[["Abba"], ["Blur"]]
+		);
+	}
+
+	#[test]
+	fn finds_compilations_among_other_music() {
+		assert_eq!(
+			list_album_artists(Vec::from([
+				make_track("a.mp3", "Hits", 1, "Slam", None),
+				make_track("b.mp3", "Hits", 2, "Virgo", None),
+				make_track("c.mp3", "Hits", 3, "Joeski", None),
+				make_track("d.mp3", "D", 1, "Dajae", None),
+				make_track("e.mp3", "E", 1, "Eno", None),
+				make_track("f.mp3", "F", 1, "Fatima", None),
+			])),
+			[["Dajae"], ["Eno"], ["Fatima"], ["Various Artists"]]
+		);
+	}
+
+	#[test]
+	fn albums_by_a_few_artists_list_them() {
+		assert_eq!(
+			list_album_artists(Vec::from([
+				make_track("a.mp3", "Untitled", 1, "Synectics", None),
+				make_track("b.mp3", "Untitled", 2, "Synectics", None),
+				make_track("c.mp3", "Untitled", 3, "Atom Heart", None),
+			])),
+			[["Synectics", "Atom Heart"]]
+		);
+		assert_eq!(
+			list_album_artists(Vec::from([
+				make_track("a.mp3", "House", 1, "Dajae", Some("Joey Negro")),
+				make_track("b.mp3", "House", 2, "Virgo", None),
+			])),
+			[["Joey Negro"]]
 		);
 	}
 
