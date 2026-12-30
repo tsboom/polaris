@@ -13,6 +13,7 @@ pub mod config;
 pub mod ddns;
 pub mod formats;
 pub mod index;
+pub mod listeners;
 pub mod ndb;
 pub mod peaks;
 pub mod playlist;
@@ -163,6 +164,7 @@ pub struct App {
 	pub scanner: scanner::Scanner,
 	pub index_manager: index::Manager,
 	pub config_manager: config::Manager,
+	pub listeners_manager: listeners::Manager,
 	pub peaks_manager: peaks::Manager,
 	pub playlist_manager: playlist::Manager,
 	pub thumbnail_manager: thumbnail::Manager,
@@ -203,6 +205,7 @@ impl App {
 			scanner,
 			index_manager,
 			config_manager,
+			listeners_manager: listeners::Manager::default(),
 			peaks_manager,
 			playlist_manager,
 			thumbnail_manager,

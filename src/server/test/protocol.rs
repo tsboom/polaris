@@ -287,6 +287,17 @@ pub fn thumbnail(path: &Path, size: Option<ThumbnailSize>, pad: Option<bool>) ->
 		.unwrap()
 }
 
+pub fn listening(client_id: &str, song: Option<&str>) -> Request<dto::ListeningReport> {
+	Request::builder()
+		.method(Method::POST)
+		.uri("/api/listening")
+		.body(dto::ListeningReport {
+			client_id: client_id.to_owned(),
+			song: song.map(str::to_owned),
+		})
+		.unwrap()
+}
+
 pub fn playlists() -> Request<()> {
 	Request::builder()
 		.method(Method::GET)

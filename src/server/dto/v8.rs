@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
-use crate::app::{config, index, peaks, playlist, scanner, thumbnail};
+use crate::app::{config, index, listeners, peaks, playlist, scanner, thumbnail};
 use std::{collections::HashMap, convert::From, path::PathBuf, time::UNIX_EPOCH};
 
 #[derive(PartialEq, Eq, Debug, Serialize, Deserialize, ToSchema)]
@@ -95,6 +95,33 @@ pub type Peaks = Vec<u8>;
 impl From<peaks::Peaks> for Peaks {
 	fn from(p: peaks::Peaks) -> Self {
 		p.interleaved
+	}
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ListeningReport {
+	/// Chosen by the client, to tell apart several devices or browser tabs of the same user
+	#[schema(examples("2f6c1a"))]
+	pub client_id: String,
+	/// Path of the song being played. Empty when nothing is playing.
+	pub song: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Listener {
+	#[schema(examples("alice"))]
+	pub username: String,
+	/// Path of the song this user is playing, if any
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub song: Option<String>,
+}
+
+impl From<listeners::Listener> for Listener {
+	fn from(l: listeners::Listener) -> Self {
+		Self {
+			username: l.username,
+			song: l.song,
+		}
 	}
 }
 

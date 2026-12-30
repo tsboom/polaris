@@ -72,6 +72,12 @@ impl FromRef<App> for app::ddns::Manager {
 	}
 }
 
+impl FromRef<App> for app::listeners::Manager {
+	fn from_ref(app: &App) -> Self {
+		app.listeners_manager.clone()
+	}
+}
+
 impl FromRef<App> for app::peaks::Manager {
 	fn from_ref(app: &App) -> Self {
 		app.peaks_manager.clone()

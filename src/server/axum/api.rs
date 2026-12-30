@@ -17,7 +17,7 @@ use tower_http::{compression::CompressionLayer, CompressionLevel};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::{
-	app::{aiff, auth, config, ddns, index, peaks, playlist, scanner, thumbnail, App},
+	app::{aiff, auth, config, ddns, index, listeners, peaks, playlist, scanner, thumbnail, App},
 	server::{
 		dto, error::APIError, APIMajorVersion, API_ARRAY_SEPARATOR, API_MAJOR_VERSION,
 		API_MINOR_VERSION,
@@ -41,6 +41,7 @@ pub fn router() -> OpenApiRouter<App> {
 		.routes(routes!(post_user))
 		.routes(routes!(delete_user, put_user))
 		.routes(routes!(get_users))
+		.routes(routes!(post_listening))
 		// File browser
 		.routes(routes!(get_browse_root))
 		.routes(routes!(get_browse))
@@ -916,6 +917,32 @@ async fn get_search(
 ) -> Result<Json<dto::SongList>, APIError> {
 	let paths = index_manager.search(query).await?;
 	Ok(Json(make_song_list(paths, &index_manager).await))
+}
+
+#[utoipa::path(
+	post,
+	path = "/listening",
+	tag = "User Management",
+	description = "Reports what the current user is playing, and lists everyone who recently did the same. Clients should call this at least once per minute, and whenever playback starts or stops.",
+	request_body = dto::ListeningReport,
+	security(
+		("auth_token" = []),
+		("auth_query_param" = []),
+	),
+	responses(
+		(status = 200, body = Vec<dto::Listener>),
+	)
+)]
+async fn post_listening(
+	auth: Auth,
+	State(listeners_manager): State<listeners::Manager>,
+	Json(report): Json<dto::ListeningReport>,
+) -> Json<Vec<dto::Listener>> {
+	const MAX_LENGTH: usize = 4096;
+	let song = report.song.filter(|s| s.len() <= MAX_LENGTH);
+	let client_id: String = report.client_id.chars().take(64).collect();
+	let listeners = listeners_manager.report(auth.get_username(), &client_id, song);
+	Json(listeners.into_iter().map(|l| l.into()).collect())
 }
 
 #[utoipa::path(
