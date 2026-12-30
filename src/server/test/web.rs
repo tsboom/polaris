@@ -9,4 +9,9 @@ async fn serves_web_client() {
 	let request = protocol::web_index();
 	let response = service.fetch_bytes(&request).await;
 	assert_eq!(response.status(), StatusCode::OK);
+	// Pages from before an update would ask for files that are gone
+	assert_eq!(
+		response.headers().get(http::header::CACHE_CONTROL).unwrap(),
+		"no-cache"
+	);
 }
