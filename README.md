@@ -8,7 +8,39 @@
   ![Polaris Web UI](res/readme/web_ui.png?raw=true "Polaris Web UI")
 </div>
 
-# About
+# About this fork
+
+**This is a fork of [agersant/polaris](https://github.com/agersant/polaris) by [Antoine Gersant](https://github.com/agersant)**, who created Polaris. Most of what makes this work is the original project. If you are looking for the official version, or want to support Polaris, please go there. This fork is not affiliated with it, so please don't report problems with this version to the original project.
+
+It is made for the matching web client, [tsboom/polaris-web](https://github.com/tsboom/polaris-web), and adds:
+
+- **Playlists:** public playlists that other users can open, descriptions and creation dates.
+- **AIFF playback:** AIFF files are sent as WAV, which browsers can play without losing quality.
+- **Lengths:** WAV and AIFF files, and MP3 files with unexpected data, show how long they are.
+- **LPs and mixes:** lists of long albums and of files over 30 minutes, kept in memory so they load fast.
+- **Genres:** the genres of every album for filters, and a guess for mixes that have none.
+- **Song tags:** comments, BPM and labels of many songs in one request.
+- **Collections:** each client can leave out the music of some folders.
+- **Accounts:** users can choose a display name and change their own password.
+- **Who is online:** who is listening, and to what.
+- **Browser cache:** browsers keep thumbnails, and always check for a newer start page.
+
+There are no ready-made downloads of this fork. To use it, build it and the web client yourself:
+
+1. Install [Rust and the other dependencies](docs/SETUP.md#from-source-on-linux), and build the web client as described in [its README](https://github.com/tsboom/polaris-web#using-it).
+2. Build and start the server, with the path of the web client's `dist` directory:
+   ```sh
+   git clone https://github.com/tsboom/polaris.git
+   cd polaris
+   cargo run --release -- -f -w ../polaris-web/dist
+   ```
+3. Open http://localhost:5050.
+
+Back up your data before you switch from another version of Polaris. Playlists may be upgraded, and older versions can't read them afterwards.
+
+The rest of this page comes from the original project. Its downloads, packages and badges are for the official version.
+
+# About Polaris
 
 Polaris is a self-hosted music streaming server, to enjoy your music collection from any computer or mobile device. It is free and open-source software, without any kind of premium version.
 
