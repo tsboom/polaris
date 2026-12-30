@@ -22,7 +22,7 @@ const GENRES: &[&str] = &[
 	"Country Rock", "Dance", "Dancehall", "Dark Ambient", "Dark Jazz", "Darkwave", "Death Metal",
 	"Deep House", "Deep Techno", "Detroit Techno", "Disco", "Disco House", "Donk", "Doom Metal",
 	"Doomcore", "Downtempo", "Dream Pop", "Drone", "Drum n Bass", "Dub", "Dub House", "Dub Techno",
-	"Dubstep", "Dungeon Synth", "Eastern European", "Easy Listening", "EBM", "EDM", "Electro",
+	"Dubstep", "Dungeon Synth", "Early House", "Eastern European", "Easy Listening", "EBM", "EDM", "Electro",
 	"Electro House", "Electro-Industrial", "Electroclash", "Electronic", "Electronic Rock",
 	"Electronica", "Ethereal", "Ethnic", "Euro House", "Euro-Disco", "Eurodance", "Experimental",
 	"Experimental Rock", "Field Recording", "Folk", "Folk Rock", "Folktronica", "Footwork",
@@ -52,7 +52,7 @@ const GENRES: &[&str] = &[
 	"Surf", "Swing", "Symphonic Rock", "Synth-pop", "Synthwave", "Tango", "Tech House",
 	"Tech Trance", "Techno", "Theme", "Thrash", "Traditional", "Trance", "Trap", "Tribal",
 	"Tribal House", "Trip Hop", "Tropical House", "Turkish", "Turntablism", "UK Bass", "UK Funky",
-	"UK Garage", "Vaporwave", "Vocal", "Vocal House", "Vocal Trance", "World",
+	"UK Garage", "UK Rave", "Vaporwave", "Vocal", "Vocal House", "Vocal Trance", "World",
 ];
 
 // Other spellings, and what they stand for
@@ -64,6 +64,7 @@ const ALIASES: &[(&str, &[&str])] = &[
 	("Breakz", &["Breaks"]),
 	("Broken", &["Broken Beat"]),
 	("Broken Beats", &["Broken Beat"]),
+	("Compilation Electronic Defected", &["Electronic"]),
 	("Chill", &["Chillout"]),
 	("D&B", &["Drum n Bass"]),
 	("Dance Pop", &["Dance", "Pop"]),
@@ -110,8 +111,11 @@ const PLACEHOLDERS: &[&str] = &[
 	"Various Artists", "None", "Genre", "Undefined", "Default", "Compilation", "Music", "N/A",
 ];
 
-// Words that are only ignored next to several genres, as in "Early House UK Rave"
+// Words that are only ignored next to several genres, as in "House Classic Jazz"
 const QUALIFIERS: &[&str] = &["classic", "classics", "early", "music", "musik", "new", "old", "uk"];
+
+// These have many kinds, which are told apart by the words before them, as in "Hypnotic Techno"
+const FAMILIES: &[&str] = &["house", "techno"];
 
 // Words that are always ignored at the end
 const ENDINGS: &[&str] = &["classics", "music", "musik"];
@@ -133,6 +137,9 @@ static WEBSITE: LazyLock<Regex> =
 	LazyLock::new(|| make_regex(r"(?i)https?://|www\.|\.(com|net|org)\b"));
 static DETAILS: LazyLock<Regex> =
 	LazyLock::new(|| make_regex(r"^\s*([^(\[]*[^(\[\s])\s*[(\[]([^)\]]*)[)\]]\s*$"));
+// Such as "House - deep, dub"
+static KINDS: LazyLock<Regex> =
+	LazyLock::new(|| make_regex(r"(?i)^\s*\d*\s*(house|techno)\s+[-–—:]\s+(.+)$"));
 static SEPARATORS: LazyLock<Regex> = LazyLock::new(|| make_regex(r"[,;/\\|\n\r\x00•·]+"));
 static WEAK_SEPARATORS: LazyLock<Regex> =
 	LazyLock::new(|| make_regex(r"(?i)\s+[-–—]\s+|\s*[&+]\s*|\s+and\s+"));
@@ -171,6 +178,10 @@ fn read_tag(tag: &str, genres: &mut Vec<String>) {
 	}
 	// Text in parentheses describes the genre before it, as in "Techno (Peak Time / Driving)"
 	if let Some(captures) = DETAILS.captures(tag) {
+		if is_family(&captures[1]) {
+			read_kinds(&captures[1], &captures[2], genres);
+			return;
+		}
 		read_tag(&captures[1], genres);
 		for detail in SEPARATORS.split(&captures[2]) {
 			for word in WEAK_SEPARATORS.split(detail) {
@@ -179,8 +190,34 @@ fn read_tag(tag: &str, genres: &mut Vec<String>) {
 		}
 		return;
 	}
+	if let Some(captures) = KINDS.captures(tag) {
+		// Otherwise this is a list of genres, as in "House - Trance"
+		let first = SEPARATORS.split(&captures[2]).next().unwrap_or_default();
+		if find(first).is_none() && WORD_SEPARATORS.split(first.trim()).count() == 1 {
+			read_kinds(&captures[1], &captures[2], genres);
+			return;
+		}
+	}
 	for part in SEPARATORS.split(tag) {
 		read_part(part, genres);
+	}
+}
+
+fn is_family(word: &str) -> bool {
+	FAMILIES.contains(&word.trim().to_lowercase().as_str())
+}
+
+/// Adds "Raw Techno" and "Deep Techno" for "Techno (Raw / Deep)"
+fn read_kinds(family: &str, kinds: &str, genres: &mut Vec<String>) {
+	let num_genres = genres.len();
+	for kind in SEPARATORS.split(kinds) {
+		let kind = kind.trim_matches(|c: char| !c.is_alphanumeric());
+		if !kind.is_empty() {
+			read_part(&format!("{kind} {family}"), genres);
+		}
+	}
+	if genres.len() == num_genres {
+		read_part(family, genres);
 	}
 }
 
@@ -220,7 +257,10 @@ fn read_part(part: &str, genres: &mut Vec<String>) {
 		genres.extend(known.iter().map(|g| g.to_string()));
 		return;
 	}
-	if let Some(several) = read_words(&words).filter(|g| g.len() > 1) {
+	// A single kind of house or techno, even if the words before it are genres as well
+	let num_families = words.iter().filter(|w| is_family(w)).count();
+	let is_kind = num_families == 1 && is_family(words[words.len() - 1]);
+	if let Some(several) = read_words(&words).filter(|g| g.len() > 1 && !is_kind) {
 		genres.extend(several.iter().map(|g| g.to_string()));
 		return;
 	}
@@ -230,7 +270,11 @@ fn read_part(part: &str, genres: &mut Vec<String>) {
 	} else {
 		words.join(" ")
 	};
-	genres.push(fix_case(name));
+	if is_kind {
+		genres.push(words.iter().map(|w| capitalize(w)).collect::<Vec<_>>().join(" "));
+	} else {
+		genres.push(fix_case(name));
+	}
 }
 
 /// Finds the fewest genres that use up all words
@@ -258,8 +302,15 @@ fn read_words(words: &[&str]) -> Option<Vec<&'static str>> {
 	best.swap_remove(0)
 }
 
+/// Keeps the case of the other letters, as in "UK"
+fn capitalize(word: &str) -> String {
+	let mut characters = word.chars();
+	let first = characters.next().into_iter().flat_map(char::to_uppercase);
+	first.chain(characters).collect()
+}
+
 fn fix_case(name: String) -> String {
-	let is_lower = name == name.to_lowercase();
+	let is_lower = name.starts_with(char::is_lowercase);
 	// Short names are often abbreviations
 	let is_upper = name == name.to_uppercase() && name.chars().count() > 4;
 	if !is_lower && !is_upper {
@@ -320,7 +371,7 @@ mod test {
 	fn splits_words_when_all_are_genres() {
 		check(&[
 			("Electro Techno House", &["Electro", "Techno", "House"]),
-			("Early House UK Rave", &["House", "Rave"]),
+			("Early House UK Rave", &["Early House", "UK Rave"]),
 			("Arabic Folk Music", &["Arabic", "Folk"]),
 			("Soulful Tech House", &["Soulful Tech House"]),
 		]);
@@ -335,6 +386,23 @@ mod test {
 			("R&B/Soul", &["R&B", "Soul"]),
 			("Bass Music", &["Bass Music"]),
 			("Ambient Techno", &["Ambient Techno"]),
+		]);
+	}
+
+	#[test]
+	fn keeps_kinds_of_house_and_techno() {
+		check(&[
+			("Soulful House", &["Soulful House"]),
+			("UK Tech House", &["UK Tech House"]),
+			("Classic House", &["Classic House"]),
+			("Experimental Techno", &["Experimental Techno"]),
+			("Jazz House, dark techno", &["Jazz House", "Dark Techno"]),
+			("Club-house", &["Club House"]),
+			("Techno (Peak Time / Driving)", &["Peak Time Techno", "Driving Techno"]),
+			("Techno (Raw / Deep / Hypnotic)", &["Raw Techno", "Deep Techno", "Hypnotic Techno"]),
+			("1 House - deep, dub", &["Deep House", "Dub House"]),
+			("House - Trance", &["House", "Trance"]),
+			("House", &["House"]),
 		]);
 	}
 
@@ -359,7 +427,6 @@ mod test {
 	#[test]
 	fn reads_parentheses() {
 		check(&[
-			("Techno (Peak Time / Driving)", &["Techno"]),
 			("World Music (Arabic & Turkish)", &["World", "Arabic", "Turkish"]),
 			("[House]", &["House"]),
 			("Various (Mixed CD)", &[]),
