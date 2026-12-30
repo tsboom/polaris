@@ -8,7 +8,7 @@ use std::io::{Seek, SeekFrom};
 use std::path::Path;
 use std::sync::LazyLock;
 
-use crate::app::Error;
+use crate::app::{pcm_duration, Error};
 use crate::utils;
 use crate::utils::AudioFormat;
 
@@ -30,16 +30,39 @@ pub struct SongMetadata {
 }
 
 pub fn read_metadata<P: AsRef<Path>>(path: P) -> Option<SongMetadata> {
-	let data = match utils::get_audio_format(&path) {
-		Some(AudioFormat::AIFF) => read_id3(&path),
-		Some(AudioFormat::FLAC) => read_flac(&path),
-		Some(AudioFormat::MP3) => read_mp3(&path),
-		Some(AudioFormat::OGG) => read_vorbis(&path),
-		Some(AudioFormat::OPUS) => read_opus(&path),
-		Some(AudioFormat::WAVE) => read_id3(&path),
-		Some(AudioFormat::APE) | Some(AudioFormat::MPC) => read_ape(&path),
-		Some(AudioFormat::MP4) | Some(AudioFormat::M4B) => read_mp4(&path),
-		None => return None,
+	let format = utils::get_audio_format(&path)?;
+	let mut metadata = read_tags(&path, &format)?;
+	match format {
+		// Length tags are rarely present in these files, and the actual length is cheap to read.
+		AudioFormat::AIFF | AudioFormat::WAVE => {
+			metadata.duration = pcm_duration::read_duration(&path)
+				.unwrap_or_else(|e| {
+					warn!("Could not read duration of '{:?}': {}", path.as_ref(), e);
+					None
+				})
+				.or(metadata.duration);
+		}
+		// Files without tags
+		AudioFormat::MP3 if metadata.duration.is_none() => {
+			metadata.duration = mp3_duration::from_path(&path)
+				.map(|d| d.as_secs() as u32)
+				.ok();
+		}
+		_ => (),
+	}
+	Some(metadata)
+}
+
+fn read_tags<P: AsRef<Path>>(path: P, format: &AudioFormat) -> Option<SongMetadata> {
+	let data = match format {
+		AudioFormat::AIFF => read_id3(&path),
+		AudioFormat::FLAC => read_flac(&path),
+		AudioFormat::MP3 => read_mp3(&path),
+		AudioFormat::OGG => read_vorbis(&path),
+		AudioFormat::OPUS => read_opus(&path),
+		AudioFormat::WAVE => read_id3(&path),
+		AudioFormat::APE | AudioFormat::MPC => read_ape(&path),
+		AudioFormat::MP4 | AudioFormat::M4B => read_mp4(&path),
 	};
 	match data {
 		Ok(d) => Some(d),
@@ -340,6 +363,7 @@ fn reads_file_metadata() {
 		duration: Some(0),
 		..expected_without_duration.clone()
 	};
+	// Durations are not supported for compressed AIFF files
 	assert_eq!(
 		read_metadata(Path::new("test-data/formats/sample.aif")).unwrap(),
 		expected_without_duration
@@ -370,7 +394,7 @@ fn reads_file_metadata() {
 	);
 	assert_eq!(
 		read_metadata(Path::new("test-data/formats/sample.wav")).unwrap(),
-		expected_without_duration
+		expected_with_duration
 	);
 }
 
@@ -458,6 +482,7 @@ fn reads_multivalue_fields() {
 		duration: Some(0),
 		..expected_without_duration.clone()
 	};
+	// Durations are not supported for compressed AIFF files
 	assert_eq!(
 		read_metadata(Path::new("test-data/multivalue/multivalue.aif")).unwrap(),
 		expected_without_duration
@@ -485,6 +510,6 @@ fn reads_multivalue_fields() {
 	);
 	assert_eq!(
 		read_metadata(Path::new("test-data/multivalue/multivalue.wav")).unwrap(),
-		expected_without_duration
+		expected_with_duration
 	);
 }

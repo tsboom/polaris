@@ -15,6 +15,7 @@ pub mod formats;
 pub mod index;
 pub mod listeners;
 pub mod ndb;
+pub mod pcm_duration;
 pub mod peaks;
 pub mod playlist;
 pub mod scanner;

@@ -15,7 +15,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeek, AsyncSeekExt, ReadBuf};
 const BUFFER_SIZE: u64 = 192 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SampleFormat {
+pub(super) enum SampleFormat {
 	BigEndianInteger,
 	LittleEndianInteger,
 	BigEndianFloat,
@@ -31,11 +31,11 @@ struct Layout {
 	data_size: u64,
 }
 
-struct CommonChunk {
-	channels: u16,
-	num_frames: u32,
-	sample_rate: u32,
-	sample_size: u16,
+pub(super) struct CommonChunk {
+	pub channels: u16,
+	pub num_frames: u32,
+	pub sample_rate: u32,
+	pub sample_size: u16, // In bytes
 	format: SampleFormat,
 }
 
@@ -255,7 +255,7 @@ async fn read_layout(file: &mut File) -> io::Result<Option<Layout>> {
 	}))
 }
 
-fn parse_common_chunk(bytes: &[u8], is_compressed: bool) -> Option<CommonChunk> {
+pub(super) fn parse_common_chunk(bytes: &[u8], is_compressed: bool) -> Option<CommonChunk> {
 	if bytes.len() < 18 {
 		return None;
 	}
