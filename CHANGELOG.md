@@ -13,7 +13,7 @@
 - Users can now choose a display name and change their own password.
 - Added an endpoint to see who is online and what they are playing.
 - Browsers can now keep thumbnails instead of downloading them every time.
-- WAV and AIFF files now have a duration, even without a length tag. So do MP3 files without any tags.
+- WAV and AIFF files now have a duration, even without a length tag. So do MP3 files without any tags, or with unexpected data in them.
 - Fixed a security issue where authenticated users could read files from the server filesystem other than the music collection.
 
 ### General

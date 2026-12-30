@@ -4,13 +4,20 @@ use log::{error, warn};
 use regex::Regex;
 use std::borrow::Cow;
 use std::fs;
-use std::io::{Seek, SeekFrom};
 use std::path::Path;
 use std::sync::LazyLock;
+use symphonia::core::{
+	formats::FormatOptions,
+	io::{MediaSourceStream, MediaSourceStreamOptions},
+	meta::MetadataOptions,
+	probe::Hint,
+};
 
 use crate::app::{pcm_duration, Error};
 use crate::utils;
 use crate::utils::AudioFormat;
+#[cfg(test)]
+use crate::{test::prepare_test_directory, test_name};
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SongMetadata {
@@ -33,7 +40,7 @@ pub fn read_metadata<P: AsRef<Path>>(path: P) -> Option<SongMetadata> {
 	let format = utils::get_audio_format(&path)?;
 	let mut metadata = read_tags(&path, &format)?;
 	match format {
-		// Length tags are rarely present in these files, and the actual length is cheap to read.
+		// Prefer the actual length over tags, which are often missing and sometimes wrong.
 		AudioFormat::AIFF | AudioFormat::WAVE => {
 			metadata.duration = pcm_duration::read_duration(&path)
 				.unwrap_or_else(|e| {
@@ -42,11 +49,8 @@ pub fn read_metadata<P: AsRef<Path>>(path: P) -> Option<SongMetadata> {
 				})
 				.or(metadata.duration);
 		}
-		// Files without tags
-		AudioFormat::MP3 if metadata.duration.is_none() => {
-			metadata.duration = mp3_duration::from_path(&path)
-				.map(|d| d.as_secs() as u32)
-				.ok();
+		AudioFormat::MP3 => {
+			metadata.duration = read_mp3_duration(&path).or(metadata.duration);
 		}
 		_ => (),
 	}
@@ -57,7 +61,7 @@ fn read_tags<P: AsRef<Path>>(path: P, format: &AudioFormat) -> Option<SongMetada
 	let data = match format {
 		AudioFormat::AIFF => read_id3(&path),
 		AudioFormat::FLAC => read_flac(&path),
-		AudioFormat::MP3 => read_mp3(&path),
+		AudioFormat::MP3 => read_id3(&path),
 		AudioFormat::OGG => read_vorbis(&path),
 		AudioFormat::OPUS => read_opus(&path),
 		AudioFormat::WAVE => read_id3(&path),
@@ -103,10 +107,6 @@ impl ID3Ext for id3::Tag {
 
 fn read_id3<P: AsRef<Path>>(path: P) -> Result<SongMetadata, Error> {
 	let file = fs::File::open(path.as_ref()).map_err(|e| Error::Io(path.as_ref().to_owned(), e))?;
-	read_id3_from_file(&file, path)
-}
-
-fn read_id3_from_file<P: AsRef<Path>>(file: &fs::File, path: P) -> Result<SongMetadata, Error> {
 	let tag = id3::Tag::read_from2(file)
 		.or_else(|error| {
 			if let Some(tag) = error.partial_tag {
@@ -152,16 +152,36 @@ fn read_id3_from_file<P: AsRef<Path>>(file: &fs::File, path: P) -> Result<SongMe
 	})
 }
 
-fn read_mp3<P: AsRef<Path>>(path: P) -> Result<SongMetadata, Error> {
-	let mut file = fs::File::open(&path).unwrap();
-	let mut metadata = read_id3_from_file(&file, &path)?;
-	metadata.duration = metadata.duration.or_else(|| {
-		file.seek(SeekFrom::Start(0)).unwrap();
-		mp3_duration::from_file(&file)
-			.map(|d| d.as_secs() as u32)
-			.ok()
-	});
-	Ok(metadata)
+fn read_mp3_duration<P: AsRef<Path>>(path: P) -> Option<u32> {
+	mp3_duration::from_path(&path)
+		.map(|d| d.as_secs() as u32)
+		.ok()
+		.filter(|d| *d > 0)
+		.or_else(|| count_mp3_frames(&path))
+}
+
+/// Slower than `mp3_duration`, but tolerates files with unexpected data before, between or after
+/// their audio frames.
+fn count_mp3_frames<P: AsRef<Path>>(path: P) -> Option<u32> {
+	let file = fs::File::open(path).ok()?;
+	let source = MediaSourceStream::new(Box::new(file), MediaSourceStreamOptions::default());
+	let mut hint = Hint::new();
+	hint.with_extension("mp3");
+	let mut format = symphonia::default::get_probe()
+		.format(
+			&hint,
+			source,
+			&FormatOptions::default(),
+			&MetadataOptions::default(),
+		)
+		.ok()?
+		.format;
+	let sample_rate = format.default_track()?.codec_params.sample_rate? as u64;
+	let mut num_samples = 0;
+	while let Ok(packet) = format.next_packet() {
+		num_samples += packet.dur();
+	}
+	num_samples.checked_div(sample_rate).map(|d| d as u32)
 }
 
 mod ape_ext {
@@ -512,4 +532,37 @@ fn reads_multivalue_fields() {
 		read_metadata(Path::new("test-data/multivalue/multivalue.wav")).unwrap(),
 		expected_with_duration
 	);
+}
+
+#[test]
+fn reads_mp3_duration_despite_unexpected_data() {
+	// 100 silent frames of 1152 samples (128 kbps, 44.1 kHz), which is 2.6 seconds
+	let mut frame = vec![0xFF, 0xFB, 0x90, 0x00];
+	frame.resize(417, 0);
+	let audio = frame.repeat(100);
+	let junk = vec![0x55; 1000];
+
+	let directory = prepare_test_directory(test_name!());
+	for (name, content) in [
+		("clean.mp3", audio.clone()),
+		("before.mp3", [junk.clone(), audio.clone()].concat()),
+		("after.mp3", [audio.clone(), junk.clone()].concat()),
+		("between.mp3", [&audio[..417 * 50], &junk, &audio[417 * 50..]].concat()),
+	] {
+		let path = directory.join(name);
+		fs::write(&path, content).unwrap();
+		assert_eq!(read_metadata(&path).unwrap().duration, Some(2), "{name}");
+	}
+}
+
+#[test]
+fn ignores_wrong_mp3_length_tag() {
+	let mut frame = vec![0xFF, 0xFB, 0x90, 0x00];
+	frame.resize(417, 0);
+	let path = prepare_test_directory(test_name!()).join("test.mp3");
+	fs::write(&path, frame.repeat(100)).unwrap();
+	let mut tag = id3::Tag::new();
+	tag.set_duration(3_000_000_000);
+	tag.write_to_path(&path, id3::Version::Id3v24).unwrap();
+	assert_eq!(read_metadata(&path).unwrap().duration, Some(2));
 }
