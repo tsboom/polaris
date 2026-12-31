@@ -379,6 +379,21 @@ pub fn listening(client_id: &str, song: Option<&str>) -> Request<dto::ListeningR
 		.unwrap()
 }
 
+pub fn history(before: Option<u64>, count: Option<usize>) -> Request<()> {
+	let mut uri = "/api/history?".to_owned();
+	if let Some(before) = before {
+		uri.push_str(&format!("before={before}&"));
+	}
+	if let Some(count) = count {
+		uri.push_str(&format!("count={count}"));
+	}
+	Request::builder()
+		.method(Method::GET)
+		.uri(uri)
+		.body(())
+		.unwrap()
+}
+
 pub fn playlists() -> Request<()> {
 	Request::builder()
 		.method(Method::GET)

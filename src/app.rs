@@ -13,6 +13,7 @@ pub mod config;
 pub mod ddns;
 pub mod formats;
 pub mod genres;
+pub mod history;
 pub mod index;
 pub mod listeners;
 pub mod ndb;
@@ -172,6 +173,7 @@ pub struct App {
 	pub socket_address: SocketAddr,
 	pub web_dir_path: PathBuf,
 	pub ddns_manager: ddns::Manager,
+	pub history_manager: history::Manager,
 	pub scanner: scanner::Scanner,
 	pub index_manager: index::Manager,
 	pub config_manager: config::Manager,
@@ -203,6 +205,8 @@ impl App {
 		let ddns_manager = ddns::Manager::new(config_manager.clone());
 		let ndb_manager = ndb::Manager::new(&paths.data_dir_path)?;
 		let index_manager = index::Manager::new(&paths.data_dir_path).await?;
+		let history_manager =
+			history::Manager::new(&paths.data_dir_path, index_manager.clone())?;
 		let scanner = scanner::Scanner::new(
 			index_manager.clone(),
 			config_manager.clone(),
@@ -218,6 +222,7 @@ impl App {
 			socket_address,
 			web_dir_path: paths.web_dir_path,
 			ddns_manager,
+			history_manager,
 			scanner,
 			index_manager,
 			config_manager,

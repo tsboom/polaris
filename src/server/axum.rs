@@ -98,6 +98,12 @@ impl FromRef<App> for app::ddns::Manager {
 	}
 }
 
+impl FromRef<App> for app::history::Manager {
+	fn from_ref(app: &App) -> Self {
+		app.history_manager.clone()
+	}
+}
+
 impl FromRef<App> for app::listeners::Manager {
 	fn from_ref(app: &App) -> Self {
 		app.listeners_manager.clone()

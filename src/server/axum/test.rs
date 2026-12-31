@@ -1,4 +1,5 @@
 use std::net::SocketAddr;
+use std::path::Path;
 use std::str::FromStr;
 
 use axum::body::Bytes;
@@ -6,7 +7,7 @@ use axum_test::{TestRequest, TestResponse, TestServer};
 use http::{response::Builder, Method, Request, Response};
 use serde::Serialize;
 
-use crate::app::App;
+use crate::app::{history, App};
 use crate::paths::Paths;
 use crate::server::axum::*;
 use crate::server::dto;
@@ -15,6 +16,7 @@ use crate::test::*;
 
 pub struct AxumTestService {
 	authorization: Option<dto::Authorization>,
+	history_manager: history::Manager,
 	server: TestServer,
 }
 
@@ -36,12 +38,14 @@ impl TestService for AxumTestService {
 
 		let socket_address = SocketAddr::from_str("0.0.0.0:5050").unwrap();
 		let app = App::new(socket_address, paths).await.unwrap();
+		let history_manager = app.history_manager.clone();
 		let router = make_router(app);
 		let make_service = ServiceExt::<axum::extract::Request>::into_make_service(router);
 		let server = TestServer::new(make_service).unwrap();
 
 		AxumTestService {
 			authorization: None,
+			history_manager,
 			server,
 		}
 	}
@@ -69,6 +73,15 @@ impl TestService for AxumTestService {
 }
 
 impl AxumTestService {
+	/// Listening to a song for real takes a while
+	pub async fn add_play(&self, username: &str, path: &Path, played_at: u64) {
+		let play = history::Play {
+			virtual_path: path.to_owned(),
+			played_at,
+		};
+		self.history_manager.add_play(username, play).await.unwrap();
+	}
+
 	fn prepare_request<T>(&mut self, request: &Request<T>) -> TestRequest {
 		let url = request.uri().to_string();
 

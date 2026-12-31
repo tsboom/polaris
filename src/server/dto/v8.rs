@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
-use crate::app::{config, index, listeners, peaks, playlist, scanner, thumbnail};
+use crate::app::{config, history, index, listeners, peaks, playlist, scanner, thumbnail};
 use std::{collections::HashMap, convert::From, path::PathBuf, time::UNIX_EPOCH};
 
 #[derive(PartialEq, Eq, Debug, Serialize, Deserialize, ToSchema)]
@@ -128,6 +128,33 @@ impl From<listeners::Listener> for Listener {
 			song: l.song,
 		}
 	}
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Play {
+	/// Path of a song. It may not be in the collection anymore.
+	#[schema(value_type = String, examples("my_music/destiny.mp3"))]
+	pub path: PathBuf,
+	/// When the song started, in milliseconds since UNIX epoch
+	#[schema(examples(1798675200000u64))]
+	pub played_at: u64,
+}
+
+impl From<history::Play> for Play {
+	fn from(p: history::Play) -> Self {
+		Self {
+			path: p.virtual_path,
+			played_at: p.played_at,
+		}
+	}
+}
+
+#[derive(Clone, Serialize, Deserialize, IntoParams, ToSchema)]
+pub struct GetHistoryParameters {
+	/// Only lists songs which started before this time, in milliseconds since UNIX epoch
+	pub before: Option<u64>,
+	#[schema(examples(100, 500))]
+	pub count: Option<usize>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

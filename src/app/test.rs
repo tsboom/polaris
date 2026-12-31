@@ -1,10 +1,11 @@
 use std::path::PathBuf;
 
 use crate::app::config::storage::*;
-use crate::app::{auth, config, index, ndb, playlist, scanner};
+use crate::app::{auth, config, history, index, ndb, playlist, scanner};
 use crate::test::*;
 
 pub struct Context {
+	pub history_manager: history::Manager,
 	pub index_manager: index::Manager,
 	pub scanner: scanner::Scanner,
 	pub config_manager: config::Manager,
@@ -51,6 +52,8 @@ impl ContextBuilder {
 			.unwrap();
 		let ndb_manager = ndb::Manager::new(&self.test_directory).unwrap();
 		let index_manager = index::Manager::new(&self.test_directory).await.unwrap();
+		let history_manager =
+			history::Manager::new(&self.test_directory, index_manager.clone()).unwrap();
 		let scanner = scanner::Scanner::new(
 			index_manager.clone(),
 			config_manager.clone(),
@@ -67,6 +70,7 @@ impl ContextBuilder {
 		config_manager.apply_config(self.config).await.unwrap();
 
 		Context {
+			history_manager,
 			index_manager,
 			scanner,
 			config_manager,

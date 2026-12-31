@@ -23,6 +23,7 @@ It is made for the matching web client, [tsboom/polaris-web](https://github.com/
 - **Collections:** each client can leave out the music of some folders.
 - **Accounts:** users can choose a display name and change their own password.
 - **Who is online:** who is listening, and to what.
+- **History:** each user can see what they listened to. Nobody else can, including admins.
 - **Browser cache:** browsers keep thumbnails, and always check for a newer start page.
 
 There are no ready-made downloads of this fork. To use it, build it and the web client yourself:

@@ -16,6 +16,7 @@ mod auth;
 mod browser;
 mod collection;
 mod docs;
+mod history;
 mod listeners;
 mod media;
 mod playlist;

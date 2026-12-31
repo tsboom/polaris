@@ -19,7 +19,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::{
 	app::{
-		aiff, auth, config, ddns, index, listeners, peaks, playlist, scanner, song_tags,
+		aiff, auth, config, ddns, history, index, listeners, peaks, playlist, scanner, song_tags,
 		thumbnail, App,
 	},
 	server::{
@@ -51,6 +51,7 @@ pub fn router() -> OpenApiRouter<App> {
 		.routes(routes!(put_account_display_name))
 		.routes(routes!(put_account_password))
 		.routes(routes!(post_listening))
+		.routes(routes!(get_history))
 		// File browser
 		.routes(routes!(get_browse_root))
 		.routes(routes!(get_browse))
@@ -342,11 +343,14 @@ async fn get_users(
 async fn post_user(
 	_admin_rights: AdminRights,
 	State(config_manager): State<config::Manager>,
+	State(history_manager): State<history::Manager>,
 	Json(new_user): Json<dto::NewUser>,
 ) -> Result<(), APIError> {
 	config_manager
 		.create_user(&new_user.name, &new_user.password, new_user.admin)
 		.await?;
+	// Users can also be removed by editing the configuration file, which leaves their history behind
+	history_manager.delete_user(&new_user.name).await?;
 	Ok(())
 }
 
@@ -407,6 +411,7 @@ async fn put_user(
 async fn delete_user(
 	admin_rights: AdminRights,
 	State(config_manager): State<config::Manager>,
+	State(history_manager): State<history::Manager>,
 	Path(name): Path<String>,
 ) -> Result<(), APIError> {
 	if let Some(auth) = &admin_rights.get_auth() {
@@ -415,6 +420,7 @@ async fn delete_user(
 		}
 	}
 	config_manager.delete_user(&name).await?;
+	history_manager.delete_user(&name).await?;
 	Ok(())
 }
 
@@ -1176,7 +1182,7 @@ async fn get_search(
 	post,
 	path = "/listening",
 	tag = "User Management",
-	description = "Reports what the current user is playing, and lists everyone who recently did the same. Clients should call this at least once per minute, and whenever playback starts or stops.",
+	description = "Reports what the current user is playing, and lists everyone who recently did the same. Songs that play for long enough are added to the private history of the current user. Clients should call this at least once per minute, and whenever playback starts or stops.",
 	request_body = dto::ListeningReport,
 	security(
 		("auth_token" = []),
@@ -1189,12 +1195,16 @@ async fn get_search(
 async fn post_listening(
 	auth: Auth,
 	State(config_manager): State<config::Manager>,
+	State(history_manager): State<history::Manager>,
 	State(listeners_manager): State<listeners::Manager>,
 	Json(report): Json<dto::ListeningReport>,
 ) -> Json<Vec<dto::Listener>> {
 	const MAX_LENGTH: usize = 4096;
 	let song = report.song.filter(|s| s.len() <= MAX_LENGTH);
 	let client_id: String = report.client_id.chars().take(64).collect();
+	history_manager
+		.report(auth.get_username(), &client_id, song.as_deref())
+		.await;
 	let listeners = listeners_manager.report(auth.get_username(), &client_id, song);
 	let display_names = config_manager.get_display_names().await;
 	Json(
@@ -1207,6 +1217,36 @@ async fn post_listening(
 			})
 			.collect(),
 	)
+}
+
+#[utoipa::path(
+	get,
+	path = "/history",
+	tag = "User Management",
+	description = "Lists what the current user has listened to, most recent first. Nobody else can see this, including administrators.",
+	security(
+		("auth_token" = []),
+		("auth_query_param" = []),
+	),
+	params(dto::GetHistoryParameters),
+	responses(
+		(status = 200, body = Vec<dto::Play>),
+	)
+)]
+async fn get_history(
+	auth: Auth,
+	State(history_manager): State<history::Manager>,
+	Query(options): Query<dto::GetHistoryParameters>,
+) -> Result<impl IntoResponse, APIError> {
+	const MAX_COUNT: usize = 500;
+	let count = options.count.unwrap_or(100).min(MAX_COUNT);
+	let plays: Vec<dto::Play> = history_manager
+		.get_plays(auth.get_username(), options.before, count)
+		.await?
+		.into_iter()
+		.map(|p| p.into())
+		.collect();
+	Ok(([(header::CACHE_CONTROL, "no-store")], Json(plays)))
 }
 
 #[utoipa::path(

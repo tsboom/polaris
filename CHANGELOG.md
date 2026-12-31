@@ -9,9 +9,10 @@
 - Playlists now keep track of their creation date.
 - Playlists can now have a description.
 - ⚠️ The playlists database is upgraded automatically when Polaris starts. Previous versions of Polaris cannot read playlists from an upgraded database.
-- API version is now 8.3.
+- API version is now 8.4.
 - Users can now choose a display name and change their own password.
 - Added an endpoint to see who is online and what they are playing.
+- Polaris now remembers what each user listens to, in a separate database named `history.ndb`. Only the user can see their own history.
 - Browsers can now keep thumbnails instead of downloading them every time.
 - WAV and AIFF files now have a duration, even without a length tag. So do MP3 files without any tags, or with unexpected data in them.
 - Genre tags that list several genres, such as `House, Techno`, are now split into separate genres. Different spellings of the same genre are merged.
